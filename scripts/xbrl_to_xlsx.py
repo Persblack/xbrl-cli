@@ -12,14 +12,14 @@ Usage:
     # → produces output/ebilanz-2024-check.xlsx
 """
 
+import json
 import sys
-import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 try:
     from openpyxl import Workbook
-    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side, numbers
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 except ImportError:
     print("Fehler: openpyxl nicht installiert.")
     print("  pip3 install openpyxl")
@@ -36,112 +36,121 @@ NS = {
 }
 
 # ---------------------------------------------------------------------------
-# XBRL Tag → German label mappings (ordered for display)
-# Each entry: (xbrl_local_name, german_label, indent_level, is_summary)
+# German labels by XBRL tag. The rows themselves come from "summen" in the taxonomy
+# config, so a reported position without a label still shows up; the order here is
+# the display order.
 # ---------------------------------------------------------------------------
+LABELS = {
+    "bs.ass": "SUMME AKTIVA",
+    "bs.ass.fixAss": "A. Anlagevermögen",
+    "bs.ass.fixAss.intan": "I. Immaterielle Vermögensgegenstände",
+    "bs.ass.fixAss.intan.concessionBrands": "Konzessionen, Lizenzen, Marken",
+    "bs.ass.fixAss.intan.goodwill": "Geschäfts- oder Firmenwert",
+    "bs.ass.fixAss.intan.advPaym": "Geleistete Anzahlungen",
+    "bs.ass.fixAss.intan.other": "Sonstige immaterielle Vermögensgegenstände",
+    "bs.ass.fixAss.tan": "II. Sachanlagen",
+    "bs.ass.fixAss.tan.landBuildings": "Grundstücke und Gebäude",
+    "bs.ass.fixAss.tan.machinery": "Technische Anlagen und Maschinen",
+    "bs.ass.fixAss.tan.otherEquipm": "Andere Anlagen, Betriebs- und Geschäftsausstattung",
+    "bs.ass.fixAss.tan.inConstrAdvPaym": "Geleistete Anzahlungen und Anlagen im Bau",
+    "bs.ass.fixAss.tan.other": "Sonstige Sachanlagen",
+    "bs.ass.fixAss.fin": "III. Finanzanlagen",
+    "bs.ass.fixAss.fin.sharesInAffil": "Anteile an verbundenen Unternehmen",
+    "bs.ass.fixAss.fin.loansToAffil": "Ausleihungen an verbundene Unternehmen",
+    "bs.ass.fixAss.fin.particip": "Beteiligungen",
+    "bs.ass.fixAss.fin.particip.corporations": "an Kapitalgesellschaften",
+    "bs.ass.fixAss.fin.particip.other": "an Personengesellschaften (in der Überleitung umgegliedert)",
+    "bs.ass.fixAss.fin.loansToParticip": "Ausleihungen an Beteiligungsunternehmen",
+    "bs.ass.fixAss.fin.securities": "Wertpapiere des Anlagevermögens",
+    "bs.ass.fixAss.fin.otherLoans": "Sonstige Ausleihungen",
+    "bs.ass.fixAss.fin.otherFinAss": "Sonstige Finanzanlagen",
+    "bs.ass.currAss": "B. Umlaufvermögen",
+    "bs.ass.currAss.inventory": "I. Vorräte",
+    "bs.ass.currAss.inventory.material": "Roh-, Hilfs- und Betriebsstoffe",
+    "bs.ass.currAss.inventory.inProgress": "Unfertige Erzeugnisse, Leistungen",
+    "bs.ass.currAss.inventory.finishedAndMerch": "Fertige Erzeugnisse und Waren",
+    "bs.ass.currAss.inventory.advPaymPaid": "Geleistete Anzahlungen",
+    "bs.ass.currAss.inventory.other": "Sonstige Vorräte",
+    "bs.ass.currAss.receiv": "II. Forderungen und sonstige Vermögensgegenstände",
+    "bs.ass.currAss.receiv.trade": "Forderungen aus Lieferungen und Leistungen",
+    "bs.ass.currAss.receiv.affil": "Forderungen gegen verbundene Unternehmen",
+    "bs.ass.currAss.receiv.particip": "Forderungen gegen Beteiligungsunternehmen",
+    "bs.ass.currAss.receiv.other.unpaidCapital": "Eingeforderte noch ausstehende Einlagen",
+    "bs.ass.currAss.receiv.other": "Sonstige Vermögensgegenstände",
+    "bs.ass.currAss.receiv.other.shareholders": "gegen Gesellschafter",
+    "bs.ass.currAss.securities": "III. Wertpapiere",
+    "bs.ass.currAss.securities.affil": "Anteile an verbundenen Unternehmen",
+    "bs.ass.currAss.securities.other": "Sonstige Wertpapiere",
+    "bs.ass.currAss.cashEquiv": "IV. Kassenbestand, Bankguthaben",
+    "bs.ass.prepaidExp": "C. Rechnungsabgrenzungsposten",
+    "bs.ass.deficitNotCoveredByCapital": "D. Nicht durch Eigenkapital gedeckter Fehlbetrag",
+    "bs.eqLiab": "SUMME PASSIVA",
+    "bs.eqLiab.equity": "A. Eigenkapital",
+    "bs.eqLiab.equity.subscribed": "I. Eingefordertes Kapital",
+    "bs.eqLiab.equity.subscribed.corp": "Gezeichnetes Kapital (Stammkapital)",
+    "bs.eqLiab.equity.subscribed.unpaidCap": "Nicht eingeforderte ausstehende Einlagen",
+    "bs.eqLiab.equity.capRes": "II. Kapitalrücklage",
+    "bs.eqLiab.equity.revenueRes": "III. Gewinnrücklagen",
+    "bs.eqLiab.equity.revenueRes.legal": "Gesetzliche Rücklage",
+    "bs.eqLiab.equity.revenueRes.sharesParentComp": "Rücklage für Anteile an herrschendem Unternehmen",
+    "bs.eqLiab.equity.revenueRes.statutory": "Satzungsmäßige Rücklagen",
+    "bs.eqLiab.equity.revenueRes.other": "Andere Gewinnrücklagen",
+    "bs.eqLiab.equity.profitLoss": "IV. Bilanzgewinn / Bilanzverlust (Vortrag und Jahresergebnis)",
+    "bs.eqLiab.equity.deficitNotCoveredByCapital": "Nicht durch Eigenkapital gedeckter Fehlbetrag",
+    "bs.eqLiab.accruals": "B. Rückstellungen",
+    "bs.eqLiab.accruals.pensions": "Rückstellungen für Pensionen",
+    "bs.eqLiab.accruals.tax": "Steuerrückstellungen",
+    "bs.eqLiab.accruals.other": "Sonstige Rückstellungen",
+    "bs.eqLiab.liab": "C. Verbindlichkeiten",
+    "bs.eqLiab.liab.securities": "Anleihen",
+    "bs.eqLiab.liab.bank": "Verbindlichkeiten gegenüber Kreditinstituten",
+    "bs.eqLiab.liab.advPaym": "Erhaltene Anzahlungen auf Bestellungen",
+    "bs.eqLiab.liab.trade": "Verbindlichkeiten aus Lieferungen und Leistungen",
+    "bs.eqLiab.liab.notes": "Verbindlichkeiten aus Wechseln",
+    "bs.eqLiab.liab.assocComp": "Verbindlichkeiten gegenüber verbundenen Unternehmen",
+    "bs.eqLiab.liab.particip": "Verbindlichkeiten gegenüber Beteiligungsunternehmen",
+    "bs.eqLiab.liab.other": "Sonstige Verbindlichkeiten",
+    "bs.eqLiab.liab.other.shareholders": "gegenüber Gesellschaftern",
+    "bs.eqLiab.defIncome": "D. Rechnungsabgrenzungsposten",
+    "is.netIncome": "Jahresüberschuss / Jahresfehlbetrag",
+    "is.netIncome.eat": "Ergebnis nach Steuern",
+    "is.netIncome.regular.operatingTC": "Betriebsergebnis",
+    "is.netIncome.regular.operatingTC.grossTradingProfit": "Rohergebnis",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput": "Gesamtleistung",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales": "Umsatzerlöse",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.inventoryChange": "Bestandsveränderungen",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.ownWork": "Andere aktivierte Eigenleistungen",
+    "is.netIncome.regular.operatingTC.otherOpRevenue": "Sonstige betriebliche Erträge",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.materialServices": "Materialaufwand",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material": "Roh-, Hilfs- und Betriebsstoffe, bezogene Waren",
+    "is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services": "Bezogene Leistungen",
+    "is.netIncome.regular.operatingTC.staff": "Personalaufwand",
+    "is.netIncome.regular.operatingTC.staff.salaries": "Löhne und Gehälter",
+    "is.netIncome.regular.operatingTC.staff.social": "Soziale Abgaben und Aufwendungen",
+    "is.netIncome.regular.operatingTC.deprAmort": "Abschreibungen",
+    "is.netIncome.regular.operatingTC.deprAmort.fixAss": "auf immaterielle Vermögensgegenstände und Sachanlagen",
+    "is.netIncome.regular.operatingTC.deprAmort.fixAss.goodwill": "auf den Geschäfts- oder Firmenwert",
+    "is.netIncome.regular.operatingTC.deprAmort.fixAss.otherIntan": "auf andere immaterielle Vermögensgegenstände",
+    "is.netIncome.regular.operatingTC.deprAmort.fixAss.tan": "auf Sachanlagen",
+    "is.netIncome.regular.operatingTC.deprAmort.currAss": "auf Vermögensgegenstände des Umlaufvermögens",
+    "is.netIncome.regular.operatingTC.otherCost": "Sonstige betriebliche Aufwendungen",
+    "is.netIncome.regular.fin": "Finanzergebnis",
+    "is.netIncome.regular.fin.netParticipation.earnings": "Erträge aus Beteiligungen",
+    "is.netIncome.regular.fin.netParticipation.earnings.corporations": "an Kapitalgesellschaften",
+    "is.netIncome.regular.fin.netParticipation.earnings.partnerships": "an Personengesellschaften",
+    "is.netIncome.regular.fin.netParticipation.earningSecurities": "Erträge aus Wertpapieren des Finanzanlagevermögens",
+    "is.netIncome.regular.fin.netInterest.income": "Sonstige Zinsen und ähnliche Erträge",
+    "is.netIncome.regular.fin.netParticipation.amortFinanc": "Abschreibungen auf Finanzanlagen",
+    "is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships": "Verlustanteile aus Personengesellschaften",
+    "is.netIncome.regular.fin.netInterest.expenses": "Zinsen und ähnliche Aufwendungen",
+    "is.netIncome.tax": "Steuern vom Einkommen und vom Ertrag",
+    "is.netIncome.tax.gewst": "Gewerbesteuer",
+    "is.netIncome.tax.otherIncomeTaxes": "Körperschaftsteuer, Solidaritätszuschlag und übrige",
+    "is.netIncome.otherTaxes": "Sonstige Steuern",
+    "is.netIncome.collItemChangeProfitHbst": "Sammelposten Gewinnänderung aus der Überleitungsrechnung",
+}
 
-BILANZ_AKTIVA = [
-    ("bs.ass", "SUMME AKTIVA", 0, True),
-    ("bs.ass.fixAss", "A. Anlagevermögen", 1, True),
-    ("bs.ass.fixAss.intan", "I. Immaterielle Vermögensgegenstände", 2, True),
-    ("bs.ass.fixAss.intan.selfmade", "Selbst geschaffene gewerbliche Schutzrechte", 3, False),
-    ("bs.ass.fixAss.intan.concessionBrands", "Konzessionen, Lizenzen, Marken", 3, False),
-    ("bs.ass.fixAss.intan.goodwill", "Geschäfts- oder Firmenwert", 3, False),
-    ("bs.ass.fixAss.intan.advPaym", "Geleistete Anzahlungen", 3, False),
-    ("bs.ass.fixAss.intan.other", "Sonstige immaterielle VG", 3, False),
-    ("bs.ass.fixAss.tan", "II. Sachanlagen", 2, True),
-    ("bs.ass.fixAss.tan.landBuildings", "Grundstücke und Gebäude", 3, False),
-    ("bs.ass.fixAss.tan.machinery", "Technische Anlagen und Maschinen", 3, False),
-    ("bs.ass.fixAss.tan.otherEquipm", "Andere Anlagen, Betriebs- und Geschäftsausstattung", 3, False),
-    ("bs.ass.fixAss.tan.inConstrAdvPaym", "Geleistete Anzahlungen und Anlagen im Bau", 3, False),
-    ("bs.ass.fixAss.tan.other", "Sonstige Sachanlagen", 3, False),
-    ("bs.ass.fixAss.fin", "III. Finanzanlagen", 2, True),
-    ("bs.ass.fixAss.fin.sharesInAffil", "Anteile an verbundenen Unternehmen", 3, False),
-    ("bs.ass.fixAss.fin.loansToAffil", "Ausleihungen an verbundene Unternehmen", 3, False),
-    ("bs.ass.fixAss.fin.particip", "Beteiligungen", 3, False),
-    ("bs.ass.fixAss.fin.loansToParticip", "Ausleihungen an Beteiligungen", 3, False),
-    ("bs.ass.fixAss.fin.securities", "Wertpapiere des Anlagevermögens", 3, False),
-    ("bs.ass.fixAss.fin.otherLoans", "Sonstige Ausleihungen", 3, False),
-    ("bs.ass.fixAss.fin.otherFinAss", "Sonstige Finanzanlagen", 3, False),
-    ("bs.ass.currAss", "B. Umlaufvermögen", 1, True),
-    ("bs.ass.currAss.inventory", "I. Vorräte", 2, True),
-    ("bs.ass.currAss.inventory.material", "Roh-, Hilfs- und Betriebsstoffe", 3, False),
-    ("bs.ass.currAss.inventory.inProgress", "Unfertige Erzeugnisse, Leistungen", 3, False),
-    ("bs.ass.currAss.inventory.finishedAndMerch", "Fertige Erzeugnisse und Waren", 3, False),
-    ("bs.ass.currAss.inventory.advPaymPaid", "Geleistete Anzahlungen", 3, False),
-    ("bs.ass.currAss.receiv", "II. Forderungen und sonstige VG", 2, True),
-    ("bs.ass.currAss.receiv.trade", "Forderungen aus Lieferungen und Leistungen", 3, False),
-    ("bs.ass.currAss.receiv.affil", "Forderungen gegen verbundene Unternehmen", 3, False),
-    ("bs.ass.currAss.receiv.particip", "Forderungen gegen Beteiligungsunternehmen", 3, False),
-    ("bs.ass.currAss.receiv.other.unpaidCapital", "Eingeforderte noch ausstehende Einlagen", 3, False),
-    ("bs.ass.currAss.receiv.other.shareholders", "Sonstige Vermögensgegenstände", 3, False),
-    ("bs.ass.currAss.securities", "III. Wertpapiere", 2, True),
-    ("bs.ass.currAss.securities.affil", "Anteile an verbundenen Unternehmen", 3, False),
-    ("bs.ass.currAss.securities.other", "Sonstige Wertpapiere", 3, False),
-    ("bs.ass.currAss.cashEquiv.cash", "IV. Kassenbestand, Bankguthaben", 2, False),
-    ("bs.ass.prepaidExp", "C. Rechnungsabgrenzungsposten", 1, False),
-    ("bs.ass.defTax", "D. Aktive latente Steuern", 1, False),
-    ("bs.ass.SurplusFromOffsetting", "E. Aktiver Unterschiedsbetrag (Vermögensverrechnung)", 1, False),
-]
-
-BILANZ_PASSIVA = [
-    ("bs.eqLiab", "SUMME PASSIVA", 0, True),
-    ("bs.eqLiab.equity", "A. Eigenkapital", 1, True),
-    ("bs.eqLiab.equity.subscribed.corp", "I. Gezeichnetes Kapital (Stammkapital)", 2, False),
-    ("bs.eqLiab.equity.subscribed.unpaidCap", "  ./. Nicht eingeforderte ausstehende Einlagen", 2, False),
-    ("bs.eqLiab.equity.subscribed", "  = Eingefordertes Kapital", 2, True),
-    ("bs.eqLiab.equity.capRes", "II. Kapitalrücklage", 2, False),
-    ("bs.eqLiab.equity.revenueRes", "III. Gewinnrücklagen", 2, True),
-    ("bs.eqLiab.equity.revenueRes.legal", "Gesetzliche Rücklage", 3, False),
-    ("bs.eqLiab.equity.revenueRes.sharesParentComp", "Rücklage für Anteile an herrschendem Unternehmen", 3, False),
-    ("bs.eqLiab.equity.revenueRes.statutory", "Satzungsmäßige Rücklagen", 3, False),
-    ("bs.eqLiab.equity.revenueRes.other", "Andere Gewinnrücklagen", 3, False),
-    ("bs.eqLiab.equity.profitLoss", "IV. Gewinnvortrag / Verlustvortrag", 2, False),
-    ("bs.eqLiab.equity.netIncome", "V. Jahresüberschuss / Jahresfehlbetrag", 2, False),
-    ("bs.eqLiab.accruals", "B. Rückstellungen", 1, True),
-    ("bs.eqLiab.accruals.pensions", "Rückstellungen für Pensionen", 2, False),
-    ("bs.eqLiab.accruals.tax", "Steuerrückstellungen", 2, False),
-    ("bs.eqLiab.accruals.other", "Sonstige Rückstellungen", 2, False),
-    ("bs.eqLiab.liab", "C. Verbindlichkeiten", 1, True),
-    ("bs.eqLiab.liab.securities", "Anleihen", 2, False),
-    ("bs.eqLiab.liab.bank", "Verbindlichkeiten gegenüber Kreditinstituten", 2, False),
-    ("bs.eqLiab.liab.advPaym", "Erhaltene Anzahlungen auf Bestellungen", 2, False),
-    ("bs.eqLiab.liab.trade", "Verbindlichkeiten aus Lieferungen und Leistungen", 2, False),
-    ("bs.eqLiab.liab.notes", "Verbindlichkeiten aus Wechseln", 2, False),
-    ("bs.eqLiab.liab.assocComp", "Verbindlichkeiten gegenüber verbundenen Unternehmen", 2, False),
-    ("bs.eqLiab.liab.particip", "Verbindlichkeiten gegenüber Beteiligungsunternehmen", 2, False),
-    ("bs.eqLiab.liab.other.shareholders", "Sonstige Verbindlichkeiten", 2, False),
-    ("bs.eqLiab.defIncome", "D. Rechnungsabgrenzungsposten", 1, False),
-    ("bs.eqLiab.defTax", "E. Passive latente Steuern", 1, False),
-]
-
-GUV_POSITIONEN = [
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales", "1. Umsatzerlöse", 0, False),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.inventoryChange", "2. Bestandsveränderungen", 0, False),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.ownWork", "3. Andere aktivierte Eigenleistungen", 0, False),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput", "Gesamtleistung", 0, True),
-    ("is.netIncome.regular.operatingTC.otherOpRevenue", "4. Sonstige betriebliche Erträge", 0, False),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices", "5. Materialaufwand", 0, True),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup", "  a) Aufwendungen für Roh-, Hilfs- und Betriebsstoffe", 1, False),
-    ("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services", "  b) Aufwendungen für bezogene Leistungen", 1, False),
-    ("is.netIncome.regular.operatingTC.staff", "6. Personalaufwand", 0, True),
-    ("is.netIncome.regular.operatingTC.staff.salaries", "  a) Löhne und Gehälter", 1, False),
-    ("is.netIncome.regular.operatingTC.staff.social", "  b) Soziale Abgaben und Aufwendungen", 1, False),
-    ("is.netIncome.regular.operatingTC.deprAmort", "7. Abschreibungen", 0, True),
-    ("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.lowValueAs", "  a) auf immaterielle VG und Sachanlagen", 1, False),
-    ("is.netIncome.regular.operatingTC.deprAmort.currAss", "  b) auf Vermögensgegenstände des UV", 1, False),
-    ("is.netIncome.regular.operatingTC.otherCost.miscellaneous", "8. Sonstige betriebliche Aufwendungen", 0, False),
-    ("is.netIncome.regular.operatingTC", "Betriebsergebnis", 0, True),
-    ("is.netIncome.regular.fin.netParticipation", "9. Erträge aus Beteiligungen", 0, False),
-    ("is.netIncome.regular.fin.netParticipation.earningSecurities", "10. Erträge aus Wertpapieren des Finanzanlagevermögens", 0, False),
-    ("is.netIncome.regular.fin.netInterest.income", "11. Sonstige Zinsen und ähnliche Erträge", 0, False),
-    ("is.netIncome.regular.fin.netParticipation.amortFinanc", "12. Abschreibungen auf Finanzanlagen", 0, False),
-    ("is.netIncome.regular.fin.netInterest.expenses", "13. Zinsen und ähnliche Aufwendungen", 0, False),
-    ("is.netIncome.regular.fin", "Finanzergebnis", 0, True),
-    ("is.netIncome.tax", "14. Steuern vom Einkommen und vom Ertrag", 0, False),
-    ("is.netIncome.otherTaxes", "15. Sonstige Steuern", 0, False),
-    ("is.netIncome", "Jahresüberschuss / Jahresfehlbetrag", 0, True),
-]
+CONFIG = Path(__file__).resolve().parent.parent / "config" / "taxonomie-6.8.json"
 
 # ---------------------------------------------------------------------------
 # Stammdaten GCD paths to extract
@@ -191,64 +200,34 @@ NUM_FMT = '#,##0.00'
 
 
 def parse_xbrl(xbrl_path):
-    """Parse XBRL file and return fact dictionaries keyed by local tag name."""
-    tree = ET.parse(xbrl_path)
-    root = tree.getroot()
+    """Return ({gaap tag: amount} of the fiscal year, {gcd tag: text})."""
+    gaap = f"{{{NS['de-gaap-ci']}}}"
+    gcd = f"{{{NS['de-gcd']}}}"
+    amounts, gcd_facts = {}, {}
+    for elem in ET.parse(xbrl_path).getroot().iter():
+        if not elem.text or not elem.text.strip():
+            continue
+        if elem.tag.startswith(gaap) and elem.get("contextRef") in ("current", "current_instant"):
+            if elem.get("unitRef"):
+                amounts[elem.tag[len(gaap):]] = float(elem.text)
+        elif elem.tag.startswith(gcd) and elem.get("contextRef"):
+            gcd_facts.setdefault("de-gcd:" + elem.tag[len(gcd):], elem.text)
+    return amounts, gcd_facts
 
-    gaap_ns = NS["de-gaap-ci"]
-    gcd_ns = NS["de-gcd"]
-    xsi_nil = f"{{{NS['xsi']}}}nil"
 
-    # Collect facts: {(local_name, contextRef): value}
-    bs_current = {}  # contextRef="current_instant"
-    bs_prior = {}    # contextRef="prior_instant"
-    is_current = {}  # contextRef="current"
-    is_prior = {}    # contextRef="prior"
-    gcd_facts = {}   # de-gcd facts
+def rows(top, amounts, sums):
+    """Yield (tag, label, depth, is_sum) for every reported amount below *top*."""
+    order = list(LABELS)
 
-    for elem in root.iter():
-        tag = elem.tag
-        ctx = elem.get("contextRef", "")
-        is_nil = elem.get(xsi_nil, "false").lower() == "true"
+    def walk(tag, weight, depth):
+        children = sums.get(tag, {})
+        if amounts.get(tag) or depth == 0:
+            label = LABELS.get(tag, "nicht weiter aufgeschlüsselt")
+            yield tag, ("./. " if weight < 0 else "") + label, depth, bool(children)
+        for child in sorted(children, key=lambda t: order.index(t) if t in LABELS else len(order)):
+            yield from walk(child, children[child], depth + 1)
 
-        if tag.startswith(f"{{{gaap_ns}}}"):
-            local = tag[len(f"{{{gaap_ns}}}"):]
-
-            if is_nil:
-                value = None
-            else:
-                try:
-                    value = float(elem.text) if elem.text else None
-                except (ValueError, TypeError):
-                    value = None
-
-            if local.startswith("bs."):
-                if ctx == "current_instant":
-                    bs_current[local] = value
-                elif ctx == "prior_instant":
-                    bs_prior[local] = value
-            elif local.startswith("is."):
-                if ctx == "current":
-                    is_current[local] = value
-                elif ctx == "prior":
-                    is_prior[local] = value
-
-        elif tag.startswith(f"{{{gcd_ns}}}"):
-            local = "de-gcd:" + tag[len(f"{{{gcd_ns}}}"):]
-            if ctx and not is_nil and elem.text:
-                gcd_facts[local] = elem.text
-
-    # Also search for nested GCD elements (some are inside tuple containers)
-    for elem in root.iter():
-        tag = elem.tag
-        if tag.startswith(f"{{{gcd_ns}}}"):
-            local = "de-gcd:" + tag[len(f"{{{gcd_ns}}}"):]
-            ctx = elem.get("contextRef", "")
-            is_nil = elem.get(xsi_nil, "false").lower() == "true"
-            if ctx and not is_nil and elem.text and local not in gcd_facts:
-                gcd_facts[local] = elem.text
-
-    return bs_current, bs_prior, is_current, is_prior, gcd_facts
+    return walk(top, 1, 0)
 
 
 def write_stammdaten_sheet(wb, gcd_facts):
@@ -297,193 +276,31 @@ def write_stammdaten_sheet(wb, gcd_facts):
     ws.column_dimensions["B"].width = 40
 
 
-def write_bilanz_sheet(wb, bs_current, bs_prior, gcd_facts):
-    """Write Bilanz sheet with Aktiva and Passiva sections."""
-    ws = wb.create_sheet("Bilanz")
-
-    company = gcd_facts.get("de-gcd:genInfo.company.id.name", "")
-    wj_bis = gcd_facts.get("de-gcd:genInfo.report.period.fiscalYearEnd", "")
-    year = wj_bis[:4] if wj_bis else ""
-    prev_year_end = gcd_facts.get("de-gcd:genInfo.report.period.balSheetClosingDatePreviousYear", "")
-    prev_year = prev_year_end[:4] if prev_year_end else (str(int(year) - 1) if year else "Vorjahr")
-
-    # Title
-    ws.merge_cells("A1:D1")
-    ws["A1"] = f"{company} — Bilanz zum {wj_bis}"
-    ws["A1"].font = FONT_TITLE
-
-    row = 3
-
-    def write_section(section_name, mapping, start_row):
-        r = start_row
-
-        # Section header
-        ws.merge_cells(f"A{r}:D{r}")
-        ws.cell(row=r, column=1, value=section_name).font = FONT_HEADER
-        ws.cell(row=r, column=1).border = BOTTOM_BORDER
-        for c in range(2, 5):
-            ws.cell(row=r, column=c).border = BOTTOM_BORDER
-        r += 1
-
-        # Column headers
-        ws.cell(row=r, column=1, value="Position").font = FONT_HEADER_WHITE
-        ws.cell(row=r, column=2, value="XBRL-Tag").font = FONT_HEADER_WHITE
-        ws.cell(row=r, column=3, value=f"{year} EUR").font = FONT_HEADER_WHITE
-        ws.cell(row=r, column=4, value=f"{prev_year} EUR").font = FONT_HEADER_WHITE
-        for c in range(1, 5):
-            ws.cell(row=r, column=c).fill = FILL_HEADER
-            ws.cell(row=r, column=c).alignment = Alignment(horizontal="left")
-        ws.cell(row=r, column=3).alignment = Alignment(horizontal="right")
-        ws.cell(row=r, column=4).alignment = Alignment(horizontal="right")
-        r += 1
-
-        for tag_suffix, label, indent, is_summary in mapping:
-            cur_val = bs_current.get(tag_suffix)
-            pri_val = bs_prior.get(tag_suffix)
-
-            indent_str = "  " * indent
-            display_label = f"{indent_str}{label}"
-
-            ws.cell(row=r, column=1, value=display_label).font = FONT_BOLD if is_summary else FONT_NORMAL
-            ws.cell(row=r, column=2, value=tag_suffix).font = FONT_SMALL
-
-            if cur_val is not None:
-                cell_cur = ws.cell(row=r, column=3, value=cur_val)
-                cell_cur.number_format = NUM_FMT
-            else:
-                ws.cell(row=r, column=3, value="—").font = FONT_SMALL
-
-            if pri_val is not None:
-                cell_pri = ws.cell(row=r, column=4, value=pri_val)
-                cell_pri.number_format = NUM_FMT
-            else:
-                ws.cell(row=r, column=4, value="—").font = FONT_SMALL
-
-            ws.cell(row=r, column=3).alignment = Alignment(horizontal="right")
-            ws.cell(row=r, column=4).alignment = Alignment(horizontal="right")
-
-            if is_summary and indent == 0:
-                for c in range(1, 5):
-                    ws.cell(row=r, column=c).fill = FILL_TOTAL
-                    ws.cell(row=r, column=c).font = FONT_BOLD
-                    ws.cell(row=r, column=c).border = BOTTOM_BORDER
-            elif is_summary:
-                for c in range(1, 5):
-                    ws.cell(row=r, column=c).fill = FILL_SUMMARY
-            else:
-                for c in range(1, 5):
-                    ws.cell(row=r, column=c).border = THIN_BORDER
-
-            r += 1
-
-        return r
-
-    row = write_section("AKTIVA", BILANZ_AKTIVA, row)
+def write_section(ws, row, title, top, amounts, sums):
+    """Write one table (Aktiva, Passiva or GuV); returns the next free row."""
+    ws.cell(row=row, column=1, value=title).font = FONT_HEADER
     row += 1
-    row = write_section("PASSIVA", BILANZ_PASSIVA, row)
-
-    # Bilanz check row
+    for col, text in enumerate(("Position", "XBRL-Tag", "EUR"), start=1):
+        cell = ws.cell(row=row, column=col, value=text)
+        cell.font = FONT_HEADER_WHITE
+        cell.fill = FILL_HEADER
+        cell.alignment = Alignment(horizontal="right" if col == 3 else "left")
     row += 1
-    aktiva = bs_current.get("bs.ass")
-    passiva = bs_current.get("bs.eqLiab")
-    if aktiva is not None and passiva is not None:
-        diff = aktiva - passiva
-        ws.cell(row=row, column=1, value="Bilanzprüfung: Aktiva - Passiva").font = FONT_BOLD
-        cell_diff = ws.cell(row=row, column=3, value=diff)
-        cell_diff.number_format = NUM_FMT
-        cell_diff.alignment = Alignment(horizontal="right")
-        if abs(diff) >= 0.01:
-            for c in range(1, 5):
-                ws.cell(row=row, column=c).fill = FILL_ERROR
-            ws.cell(row=row, column=1).font = FONT_ERROR
-            cell_diff.font = FONT_ERROR
-        else:
-            ws.cell(row=row, column=1).font = FONT_BOLD
-            cell_diff.font = FONT_BOLD
-
-    ws.column_dimensions["A"].width = 55
-    ws.column_dimensions["B"].width = 45
-    ws.column_dimensions["C"].width = 18
-    ws.column_dimensions["D"].width = 18
-
-
-def write_guv_sheet(wb, is_current, is_prior, gcd_facts):
-    """Write GuV sheet (Gesamtkostenverfahren)."""
-    ws = wb.create_sheet("GuV")
-
-    company = gcd_facts.get("de-gcd:genInfo.company.id.name", "")
-    wj_von = gcd_facts.get("de-gcd:genInfo.report.period.fiscalYearBegin", "")
-    wj_bis = gcd_facts.get("de-gcd:genInfo.report.period.fiscalYearEnd", "")
-    year = wj_bis[:4] if wj_bis else ""
-    prev_year_end = gcd_facts.get("de-gcd:genInfo.report.period.balSheetClosingDatePreviousYear", "")
-    prev_year = prev_year_end[:4] if prev_year_end else (str(int(year) - 1) if year else "Vorjahr")
-
-    # Title
-    ws.merge_cells("A1:D1")
-    ws["A1"] = f"{company} — GuV {wj_von} bis {wj_bis}"
-    ws["A1"].font = FONT_TITLE
-
-    ws.merge_cells("A2:D2")
-    ws["A2"] = "Gesamtkostenverfahren (§ 275 Abs. 2 HGB)"
-    ws["A2"].font = FONT_SMALL
-
-    row = 4
-
-    # Column headers
-    ws.cell(row=row, column=1, value="Position").font = FONT_HEADER_WHITE
-    ws.cell(row=row, column=2, value="XBRL-Tag").font = FONT_HEADER_WHITE
-    ws.cell(row=row, column=3, value=f"{year} EUR").font = FONT_HEADER_WHITE
-    ws.cell(row=row, column=4, value=f"{prev_year} EUR").font = FONT_HEADER_WHITE
-    for c in range(1, 5):
-        ws.cell(row=row, column=c).fill = FILL_HEADER
-        ws.cell(row=row, column=c).alignment = Alignment(horizontal="left")
-    ws.cell(row=row, column=3).alignment = Alignment(horizontal="right")
-    ws.cell(row=row, column=4).alignment = Alignment(horizontal="right")
-    row += 1
-
-    for tag_suffix, label, indent, is_summary in GUV_POSITIONEN:
-        cur_val = is_current.get(tag_suffix)
-        pri_val = is_prior.get(tag_suffix)
-
-        indent_str = "  " * indent
-        display_label = f"{indent_str}{label}"
-
-        ws.cell(row=row, column=1, value=display_label).font = FONT_BOLD if is_summary else FONT_NORMAL
-        ws.cell(row=row, column=2, value=tag_suffix).font = FONT_SMALL
-
-        if cur_val is not None:
-            cell_cur = ws.cell(row=row, column=3, value=cur_val)
-            cell_cur.number_format = NUM_FMT
-        else:
-            ws.cell(row=row, column=3, value="—").font = FONT_SMALL
-
-        if pri_val is not None:
-            cell_pri = ws.cell(row=row, column=4, value=pri_val)
-            cell_pri.number_format = NUM_FMT
-        else:
-            ws.cell(row=row, column=4, value="—").font = FONT_SMALL
-
-        ws.cell(row=row, column=3).alignment = Alignment(horizontal="right")
-        ws.cell(row=row, column=4).alignment = Alignment(horizontal="right")
-
-        if is_summary and tag_suffix == "is.netIncome":
-            for c in range(1, 5):
-                ws.cell(row=row, column=c).fill = FILL_TOTAL
-                ws.cell(row=row, column=c).font = FONT_BOLD
-                ws.cell(row=row, column=c).border = BOTTOM_BORDER
-        elif is_summary:
-            for c in range(1, 5):
-                ws.cell(row=row, column=c).fill = FILL_SUMMARY
-        else:
-            for c in range(1, 5):
-                ws.cell(row=row, column=c).border = THIN_BORDER
-
+    for tag, label, depth, is_sum in rows(top, amounts, sums):
+        ws.cell(row=row, column=1, value=label).alignment = Alignment(indent=depth)
+        ws.cell(row=row, column=2, value=tag)
+        ws.cell(row=row, column=3, value=amounts.get(tag, 0.0)).number_format = NUM_FMT
+        for col in range(1, 4):
+            cell = ws.cell(row=row, column=col)
+            cell.font = FONT_SMALL if col == 2 else FONT_BOLD if is_sum else FONT_NORMAL
+            cell.border = BOTTOM_BORDER if depth == 0 else THIN_BORDER
+            if depth < 2 and is_sum:
+                cell.fill = FILL_TOTAL if depth == 0 else FILL_SUMMARY
         row += 1
-
-    ws.column_dimensions["A"].width = 55
-    ws.column_dimensions["B"].width = 65
+    ws.column_dimensions["A"].width = 70
+    ws.column_dimensions["B"].width = 75
     ws.column_dimensions["C"].width = 18
-    ws.column_dimensions["D"].width = 18
+    return row + 1
 
 
 def main():
@@ -500,39 +317,48 @@ def main():
     output_path = xbrl_path.with_name(xbrl_path.stem + "-check.xlsx")
 
     print(f"Lese XBRL: {xbrl_path}")
-    bs_current, bs_prior, is_current, is_prior, gcd_facts = parse_xbrl(xbrl_path)
+    amounts, gcd_facts = parse_xbrl(xbrl_path)
+    config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    sums = {
+        parent.split(":", 1)[1]: {tag.split(":", 1)[1]: weight for tag, weight in children.items()}
+        for parent, children in config["summen"].items() if isinstance(children, dict)
+    }
 
-    print(f"  Bilanz aktuell: {len(bs_current)} Positionen")
-    print(f"  Bilanz Vorjahr: {len(bs_prior)} Positionen")
-    print(f"  GuV aktuell:    {len(is_current)} Positionen")
-    print(f"  GuV Vorjahr:    {len(is_prior)} Positionen")
-    print(f"  Stammdaten:     {len(gcd_facts)} Felder")
+    print(f"  Beträge:    {len(amounts)}")
+    print(f"  Stammdaten: {len(gcd_facts)} Felder")
 
     wb = Workbook()
     # Remove default sheet
     wb.remove(wb.active)
 
     write_stammdaten_sheet(wb, gcd_facts)
-    write_bilanz_sheet(wb, bs_current, bs_prior, gcd_facts)
-    write_guv_sheet(wb, is_current, is_prior, gcd_facts)
+    company = gcd_facts.get("de-gcd:genInfo.company.id.name", "")
+    year_end = gcd_facts.get("de-gcd:genInfo.report.period.fiscalYearEnd", "")
+    aktiva, passiva = amounts.get("bs.ass", 0.0), amounts.get("bs.eqLiab", 0.0)
+
+    ws = wb.create_sheet("Bilanz")
+    ws["A1"] = f"{company} — Bilanz zum {year_end} (Nullwerte ausgeblendet)"
+    ws["A1"].font = FONT_TITLE
+    row = write_section(ws, 3, "AKTIVA", "bs.ass", amounts, sums)
+    row = write_section(ws, row, "PASSIVA", "bs.eqLiab", amounts, sums)
+    balanced = abs(aktiva - passiva) < 0.01
+    ws.cell(row=row, column=1, value="Bilanzprüfung: Aktiva - Passiva")
+    ws.cell(row=row, column=3, value=aktiva - passiva).number_format = NUM_FMT
+    for col in range(1, 4):
+        ws.cell(row=row, column=col).font = FONT_BOLD if balanced else FONT_ERROR
+        if not balanced:
+            ws.cell(row=row, column=col).fill = FILL_ERROR
+
+    ws = wb.create_sheet("GuV")
+    ws["A1"] = f"{company} — GuV bis {year_end} (Nullwerte ausgeblendet)"
+    ws["A1"].font = FONT_TITLE
+    write_section(ws, 3, "Gesamtkostenverfahren (§ 275 Abs. 2 HGB)", "is.netIncome", amounts, sums)
 
     wb.save(str(output_path))
     print(f"\nExcel gespeichert: {output_path}")
-
-    # Summary
-    aktiva = bs_current.get("bs.ass")
-    passiva = bs_current.get("bs.eqLiab")
-    jueb = is_current.get("is.netIncome")
-    if aktiva is not None:
-        print(f"  Summe Aktiva:  {aktiva:>12,.2f} EUR")
-    if passiva is not None:
-        print(f"  Summe Passiva: {passiva:>12,.2f} EUR")
-    if aktiva is not None and passiva is not None:
-        diff = aktiva - passiva
-        status = "OK" if abs(diff) < 0.01 else "FEHLER"
-        print(f"  Differenz:     {diff:>12,.2f} EUR  [{status}]")
-    if jueb is not None:
-        print(f"  Jahresübersch: {jueb:>12,.2f} EUR")
+    print(f"  Summe Aktiva:  {aktiva:>12,.2f} EUR")
+    print(f"  Summe Passiva: {passiva:>12,.2f} EUR  [{'OK' if balanced else 'FEHLER'}]")
+    print(f"  Jahresergebnis:{amounts.get('is.netIncome', 0.0):>12,.2f} EUR")
 
 
 if __name__ == "__main__":
