@@ -39,6 +39,9 @@ FetchContent_Declare(
 set(STATIC ON CACHE BOOL "" FORCE)  # xlnt's own option name; a DLL would not be found by the tests
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(xlnt)
+# xlnt's headers use uint32_t without <cstdint>; GCC 13 and later no longer include it indirectly.
+# PUBLIC because our own sources include the same headers.
+target_compile_options(xlnt PUBLIC "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:SHELL:-include cstdint>")
 
 find_package(pugixml REQUIRED)
 find_package(CLI11 REQUIRED)
