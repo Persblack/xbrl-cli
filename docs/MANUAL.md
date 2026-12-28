@@ -1,7 +1,7 @@
 # E-Bilanz Submitter — Benutzerhandbuch
 
 > Elektronische Bilanzübermittlung ans Finanzamt per Kommandozeile.
-> Version 1.1.0
+> Version 1.2.0
 
 ---
 
@@ -30,7 +30,7 @@
 
 **Was es kann:**
 - Bilanzdaten aus einer Excel-Vorlage (.xlsx) einlesen
-- Daten validieren (12 Prüfregeln)
+- Daten validieren (21 Prüfregeln)
 - XBRL-Datei nach HGB-Taxonomie 6.8 generieren
 - Über das ERiC-SDK (ELSTER) ans Finanzamt senden
 
@@ -38,7 +38,8 @@
 - GmbH und UG (haftungsbeschränkt) — keine AG, keine Personengesellschaften
 - Bilanz + GuV (Gesamtkostenverfahren)
 - Keine Kapitalflussrechnung, kein Anhang, kein Lagebericht
-- Einheitsbilanz (Handelsbilanz = Steuerbilanz)
+- Handelsbilanz mit Überleitungsrechnung; die Überleitung gliedert nur Beteiligungen an Personengesellschaften um
+- Taxonomie 6.8: für Wirtschaftsjahre, die nach dem 31.12.2024 beginnen. Für Wirtschaftsjahre ab 2026 wird eine neuere Taxonomie-Config benötigt.
 
 ---
 
@@ -47,14 +48,26 @@
 ### Voraussetzungen (macOS)
 
 ```bash
-brew install xlnt pugixml cli11 spdlog nlohmann-json catch2
+brew install cmake pugixml cli11 spdlog nlohmann-json catch2
+```
+
+xlnt lädt der Build selbst herunter.
+
+### Voraussetzungen (Windows)
+
+Visual Studio mit C++-Workload und [vcpkg](https://vcpkg.io):
+
+```powershell
+vcpkg install pugixml cli11 spdlog nlohmann-json catch2
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=C:/pfad/zu/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release
 ```
 
 ### Build
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
+cmake --build build --parallel
 ```
 
 Die ausführbare Datei liegt danach unter `./build/ebilanz-submit`.
@@ -67,6 +80,7 @@ Das ERiC-SDK ist proprietär und muss separat von ELSTER heruntergeladen werden:
 2. JAR-Datei entpacken (ist ein ZIP-Archiv)
 3. Native Libraries nach `external/eric-sdk/lib/` kopieren
 4. Header nach `external/eric-sdk/include/` kopieren
+5. CMake neu ausführen — das SDK wird automatisch erkannt (`WITH_ERIC=ON`)
 
 ```bash
 # macOS: Quarantine-Attribut entfernen
@@ -90,103 +104,37 @@ cd build && ctest --output-on-failure
 
 ### 1. Excel-Vorlage ausfüllen
 
-Kopieren Sie `templates/ebilanz-template.xlsx` und füllen Sie alle Sheets aus (Stammdaten, Bilanz, GuV).
+Kopieren Sie `templates/ebilanz-template.xlsx` und füllen Sie alle Sheets aus (Stammdaten, Gesellschafter, Bilanz, GuV). Details: [TEMPLATE_GUIDE.md](../TEMPLATE_GUIDE.md).
 
 ### 2. Validieren
 
 ```bash
-./ebilanz-submit --validate bilanz-2024.xlsx
+./ebilanz-submit --validate bilanz-2025.xlsx
 ```
 
 ### 3. XBRL generieren (ohne Versand)
 
 ```bash
-./ebilanz-submit --output ./output bilanz-2024.xlsx
+./ebilanz-submit --output ./output bilanz-2025.xlsx
 ```
 
 ### 4. Test-Versand (Vorproduktion)
 
 ```bash
-./ebilanz-submit --test --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --test --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 ### 5. Echtversand
 
 ```bash
-./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 ---
 
 ## Excel-Vorlage
 
-Die Vorlage `templates/ebilanz-template.xlsx` enthält folgende Sheets:
-
-### Sheet: Stammdaten
-
-Unternehmensdaten in Spalte B:
-
-| Zelle | Feld | Pflicht | Format / Werte |
-|-------|------|---------|----------------|
-| B2 | Steuernummer | ja | `XX/XXX/XXXXX` |
-| B3 | Steuernummer bundeseinheitlich | ja | 13 Ziffern |
-| B4 | Finanzamtsnummer (BuFa) | ja | 4 Ziffern |
-| B5 | Firmenname | ja | Freitext |
-| B6 | Rechtsform | ja | `GmbH` oder `UG (haftungsbeschränkt)` |
-| B7 | Straße | ja | Freitext |
-| B8 | PLZ | ja | 5 Ziffern |
-| B9 | Ort | ja | Freitext |
-| B10 | Geschäftsführer | ja | Freitext |
-| B11 | Handelsregisternummer | ja | `HRB XXXXX` |
-| B12 | Registergericht | ja | Freitext |
-| B13 | Wirtschaftsjahr von | ja | `TT.MM.JJJJ` |
-| B14 | Wirtschaftsjahr bis | ja | `TT.MM.JJJJ` |
-| B15 | Bilanzstichtag | ja | `TT.MM.JJJJ` (= Wirtschaftsjahr-Ende) |
-| B16 | WZ-Code | nein | z.B. `62.01.0` |
-| B17 | Telefon | nein | Freitext |
-| B18 | E-Mail | nein | Freitext |
-| B19 | Übermittlungsanlass | ja | `erstmalig` oder `korrigiert` |
-| B20 | Bilanzaufstellung | ja | `handelsrecht` |
-| B21 | Erstjahr | ja | `Ja` / `Nein` |
-| B22 | Ergebnisverwendung | ja | `thesaurierung`, `ausschuettung`, `teilausschuettung` |
-| B23 | Ausschüttungsbetrag | bedingt | Zahl (> 0 wenn nicht Thesaurierung) |
-| B24 | HerstellerID | für Versand | Eigene, bei ELSTER registrierte HerstellerID |
-| B25 | DatenLieferant | nein | Standard: Firmenname |
-
-**Datumsformate:** Im Excel deutsches Format `TT.MM.JJJJ` verwenden. Intern wird automatisch nach ISO `JJJJ-MM-TT` konvertiert.
-
-### Sheet: Bilanz
-
-Bilanzpositionen nach §266 HGB:
-
-| Spalte | Inhalt |
-|--------|--------|
-| A | Positionsbezeichnung |
-| B | Positions-ID |
-| C | Aktuelles Jahr (EUR) |
-| D | Vorjahr (EUR) |
-
-Aktiva und Passiva inkl. Summenzeilen. Die Bilanz muss ausgeglichen sein (`Aktiva = Passiva`).
-
-### Sheet: GuV
-
-Gewinn- und Verlustrechnung nach Gesamtkostenverfahren (§275 Abs. 2 HGB):
-
-| Spalte | Inhalt |
-|--------|--------|
-| A | Positionsbezeichnung |
-| B | Positions-ID |
-| C | Aktuelles Jahr (EUR) |
-| D | Vorjahr (EUR) |
-
-Der Jahresüberschuss in der GuV muss mit dem Wert in der Bilanz übereinstimmen.
-
-### Erstjahr-Besonderheiten
-
-Wenn `Erstjahr = Ja` gesetzt ist:
-- Vorjahreswerte in Bilanz und GuV werden auf 0 gesetzt (auch wenn befüllt)
-- Eine Warnung wird ausgegeben, falls Vorjahreswerte vorhanden sind
-- Die XBRL-Datei enthält trotzdem Prior-Period-Referenzen (Taxonomie-Pflicht)
+Die Vorlage `templates/ebilanz-template.xlsx` hat vier Sheets: **Stammdaten**, **Gesellschafter**, **Bilanz** und **GuV**. Alle Felder, Spalten und Sonderfälle (Erstjahr, Anlagenspiegel, „davon“-Zeilen, Fehlbetrag) beschreibt [TEMPLATE_GUIDE.md](../TEMPLATE_GUIDE.md).
 
 ---
 
@@ -211,7 +159,7 @@ ebilanz-submit [OPTIONEN] <bilanz.xlsx>
 | `-v, --validate` | Nur validieren, nicht senden. |
 | `-t, --test` | Test-Modus (Vorproduktion). Daten werden nicht ans echte Finanzamt gesendet. |
 
-Modi sind kombinierbar: `--validate --test` validiert und sendet dann an die Vorproduktion.
+`--validate` sendet nie, auch nicht zusammen mit `--test`.
 
 ### Zertifikat & Passwort
 
@@ -225,7 +173,7 @@ Modi sind kombinierbar: `--validate --test` validiert und sendet dann an die Vor
 | Flag | Beschreibung |
 |------|-------------|
 | `-o, --output <Verzeichnis>` | Verzeichnis zum Speichern der XBRL-Dateien. Wird automatisch erstellt. |
-| `-x, --xbrl <Datei>` | XBRL-Datei direkt senden (überspringt Excel-Parsing und XBRL-Generierung). |
+| `-x, --xbrl <Datei>` | Gespeicherte ELSTER-Datei (`ebilanz-JJJJ-elster.xml`) direkt senden (überspringt Excel-Parsing und XBRL-Generierung). |
 
 ### ELSTER-Optionen
 
@@ -248,7 +196,9 @@ Priorität der HerstellerID: CLI-Flag > Excel-Feld B24.
 | Flag | Standard | Beschreibung |
 |------|----------|-------------|
 | `--taxonomie <Datei>` | `config/taxonomie-6.8.json` | XBRL-Taxonomie-Mapping. |
-| `--bufa <Datei>` | `config/bufa-verzeichnis.json` | Bundesfinanzamt-Verzeichnis. |
+| `--bufa <Datei>` | `config/bufa-verzeichnis.json` | Zuordnung der Finanzamtsnummern zu den Bundesländern. |
+
+Die Standarddateien werden zuerst im aktuellen Verzeichnis gesucht (`./config`), dann im Projektverzeichnis, aus dem das Programm gebaut wurde.
 
 ### Sonstige
 
@@ -270,12 +220,12 @@ Excel einlesen → Validieren → Ergebnis ausgeben
 ```
 
 ```bash
-./ebilanz-submit --validate bilanz-2024.xlsx
+./ebilanz-submit --validate bilanz-2025.xlsx
 ```
 
 Ausgabe bei Erfolg:
 ```
-E-Bilanz Submitter v1.1.0
+E-Bilanz Submitter v1.2.0
 =================================================
 [1/2] Excel-Datei einlesen...  OK
 [2/2] Validierung...
@@ -295,12 +245,12 @@ Excel einlesen → Validieren → XBRL generieren → Dateien speichern
 ```
 
 ```bash
-./ebilanz-submit --output ./output bilanz-2024.xlsx
+./ebilanz-submit --output ./output bilanz-2025.xlsx
 ```
 
-Erzeugt zwei Dateien:
-- `output/ebilanz-2024.xbrl` — Reines XBRL-Instanzdokument
-- `output/ebilanz-2024-elster.xml` — ElsterBasis-Wrapper (bereit für ERiC)
+Erzeugt:
+- `output/ebilanz-2025.xbrl` — Reines XBRL-Instanzdokument
+- `output/ebilanz-2025-elster.xml` — ElsterBasis-Wrapper (bereit für ERiC), nur mit HerstellerID
 
 ### Test-Versand (`--test --cert`)
 
@@ -309,7 +259,7 @@ Excel einlesen → Validieren → XBRL generieren → ERiC-Validierung → Vorpr
 ```
 
 ```bash
-./ebilanz-submit --test --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --test --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 Sendet an den ELSTER-Testserver. Die Daten werden nicht an das echte Finanzamt übermittelt. Im Test-Modus wird ein `<Testmerker>` in die XML-Datei geschrieben.
@@ -321,12 +271,12 @@ Excel einlesen → Validieren → XBRL generieren → ERiC-Validierung → Produ
 ```
 
 ```bash
-./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 Ausgabe bei Erfolg:
 ```
-E-Bilanz Submitter v1.1.0
+E-Bilanz Submitter v1.2.0
 =================================================
 [1/5] Excel-Datei einlesen...  OK
 [2/5] Validierung...  OK
@@ -346,10 +296,10 @@ XBRL laden → ERiC-Validierung → Senden
 ```
 
 ```bash
-./ebilanz-submit --xbrl ebilanz-2024.xbrl --cert zertifikat.pfx
+./ebilanz-submit --xbrl ebilanz-2025-elster.xml --cert zertifikat.pfx
 ```
 
-Überspringt Excel-Parsing und XBRL-Generierung. Nützlich zum erneuten Senden einer bereits generierten XBRL-Datei.
+Überspringt Excel-Parsing und XBRL-Generierung. Erwartet wird die Datei mit dem ElsterBasis-Umschlag (`-elster.xml`), nicht die reine `.xbrl`-Datei. Wurde sie mit `--test` erzeugt, muss auch `--test` angegeben sein.
 
 ---
 
@@ -362,25 +312,33 @@ Enthält das Mapping von Bilanz-/GuV-Positionen auf XBRL-Tags der HGB-Taxonomie.
 ```json
 {
   "version": "6.8",
-  "namespace": "http://www.xbrl.de/taxonomies/de-gaap-ci-2024-...",
-  "schemaRef": "http://...",
+  "namespace": "http://www.xbrl.de/taxonomies/de-gaap-ci-2024-04-01",
   "mapping": {
-    "immaterielleVG_konzessionen": "de-gaap-ci:bs.ass.fixAss.intangAss.concessionsPIR",
-    "sachanlagen_bga": "de-gaap-ci:bs.ass.fixAss.tan.otherEq"
+    "sachanlagen_maschinen": "de-gaap-ci:bs.ass.fixAss.tan.machinery"
   },
   "auffangpositionen": {
-    "immaterielleVG": "de-gaap-ci:bs.ass.fixAss.intangAss.other"
+    "sachanlagen": {
+      "summeKey": "sachanlagen_summe",
+      "detailKeys": ["sachanlagen_grundstuecke", "sachanlagen_maschinen"],
+      "auffangTag": "de-gaap-ci:bs.ass.fixAss.tan.other"
+    }
   },
-  "mussfelder": [
-    "de-gaap-ci:bs.ass",
-    "de-gaap-ci:bs.eqLiab"
-  ]
+  "summen": {
+    "de-gaap-ci:bs.ass.fixAss": {
+      "de-gaap-ci:bs.ass.fixAss.intan": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin": 1
+    }
+  },
+  "mussfelder": ["de-gaap-ci:bs.ass", "de-gaap-ci:bs.eqLiab"]
 }
 ```
 
-**Auffangpositionen:** Wenn alle Detailpositionen einer Gruppe = 0 sind, aber die Gruppensumme > 0, wird der Wert automatisch in die Auffangposition geschrieben (Pflicht der HGB-Taxonomie).
+**mapping** enthält nur Einzelposten. Alle Summen rechnet das Programm über **summen** (Vorzeichen aus den amtlichen Calculation-Linkbases) und vergleicht sie mit den eingetragenen Werten.
 
-**Taxonomie aktualisieren:** Bei jährlichen Updates wird nur die JSON-Datei ausgetauscht. Im Code ändert sich nichts.
+**Auffangpositionen:** Wenn alle Einzelposten einer Gruppe leer sind, die Gruppensumme aber nicht, wird die Summe in die Auffangposition geschrieben.
+
+**Taxonomie aktualisieren:** Neue JSON-Datei mit geänderten Tags, Summen und Mussfeldern anlegen und per `--taxonomie` angeben. Tags für Überleitungsrechnung, Anlagenspiegel und Unternehmensangaben stehen in `src/xbrl_generator.cpp` und müssen mitgeprüft werden.
 
 ### bufa-verzeichnis.json
 
@@ -389,16 +347,12 @@ Enthält die Zuordnung von Finanzamtsnummern zu Bundesländern und die Regeln zu
 ```json
 {
   "bundeslaender": {
-    "bayern": {
-      "bufaPrefix": ["91", "92"],
-      "bundeslandCode": "BY",
-      "format": "9FFF0BBBUUUUUP"
-    }
+    "bayern": { "bufaPrefix": ["91", "92"], "bundeslandCode": "BY" }
   }
 }
 ```
 
-Die Steuernummer wird automatisch vom vereinfachten Format (`XX/XXX/XXXXX`) in das bundeseinheitliche 13-stellige Format konvertiert. Die Konvertierungsregeln sind bundeslandspezifisch.
+Die Steuernummer wird automatisch in das bundeseinheitliche 13-stellige Format konvertiert: Finanzamtsnummer (4 Ziffern) + `0` + letzte acht Ziffern der Steuernummer. Das gilt für alle Bundesländer, nur die Schreibweise der Steuernummer unterscheidet sich.
 
 ---
 
@@ -412,10 +366,10 @@ Ein ELSTER-Zertifikat (.pfx) erhalten Sie über https://www.elster.de. Für die 
 
 ```bash
 # Passwort interaktiv eingeben (empfohlen)
-./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 
 # Passwort per Umgebungsvariable (für Automatisierung)
-EBILANZ_CERT_PASSWORD="geheim" ./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+EBILANZ_CERT_PASSWORD="geheim" ./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 Die interaktive Passwort-Eingabe unterdrückt das Terminal-Echo — das Passwort wird nicht auf dem Bildschirm angezeigt.
@@ -474,9 +428,9 @@ Protokolliert alle Übermittlungen. Enthält **keine** Finanzdaten — nur Metad
       "timestamp": "2026-02-28T15:30:45Z",
       "ticket": "0000000000000000000000000000abcd",
       "steuernummer": "12/345/67890",
-      "wirtschaftsjahr": "2024",
+      "wirtschaftsjahr": "2025",
       "testMode": true,
-      "xbrlFile": "./output/ebilanz-2024.xbrl"
+      "xbrlFile": "./output/ebilanz-2025.xbrl"
     }
   ]
 }
@@ -487,9 +441,9 @@ Protokolliert alle Übermittlungen. Enthält **keine** Finanzdaten — nur Metad
 Detailliertes Protokoll der letzten Ausführung. Format:
 
 ```
-[2026-02-28 15:30:45.123] [info] E-Bilanz Submitter v1.1.0 gestartet
+[2026-02-28 15:30:45.123] [info] E-Bilanz Submitter v1.2.0 gestartet
 [2026-02-28 15:30:45.124] [info] Stammdaten gelesen: Meine GmbH
-[2026-02-28 15:30:45.156] [info] XBRL gespeichert: /tmp/ebilanz-2024.xbrl
+[2026-02-28 15:30:45.156] [info] XBRL gespeichert: /tmp/ebilanz-2025.xbrl
 ```
 
 Standard-Pfad: `./ebilanz.log`. Ändern mit `--log <Pfad>`.
@@ -502,18 +456,27 @@ Alle Regeln werden in Schritt 2 der Pipeline geprüft. Fehler (ERROR) brechen de
 
 | # | Regel | Typ | Bedingung |
 |---|-------|-----|-----------|
-| 1 | Bilanz ausgeglichen | ERROR | \|Aktiva − Passiva\| < 0,01 EUR |
+| 1 | Bilanz ausgeglichen | ERROR | \|Aktiva − Passiva\| < 0,01 EUR, auch im Vorjahr (Spalte D) |
 | 2 | Jahresüberschuss konsistent | ERROR | \|Bilanz-JÜ − GuV-JÜ\| < 0,01 EUR |
 | 3 | Rechtsform & Mindestkapital | ERROR / WARNING | GmbH ≥ 25.000 EUR, UG (haftungsbeschränkt) ≥ 1 EUR |
-| 4 | Steuernummer-Format | ERROR | Regex `\d{2}/\d{3}/\d{5}` |
-| 5 | BuFa-Nummer | ERROR | Regex `\d{4}` |
-| 6 | Bundeseinheitl. Steuernummer | ERROR | 13 Ziffern |
-| 7 | Handelsregisternummer | ERROR | Regex `HRB\s*\d+` |
+| 4 | Steuernummer-Format | ERROR | Schreibweise eines Bundeslandes, z.B. `12/345/67890`, `123/456/78901`, `123/4567/8901`, `12345/67890` |
+| 5 | BuFa-Nummer | ERROR | 4 Ziffern |
+| 6 | Bundeseinheitl. Steuernummer | ERROR | 13 Ziffern (wird berechnet, wenn B3 leer ist) |
+| 7 | Handelsregisternummer | ERROR | `HRB` und Nummer, Zusatz des Gerichts erlaubt (`HRB 12345 B`) |
 | 8 | Pflichtfelder | ERROR | Alle Pflichtfelder nicht leer |
 | 9 | Erstjahr-Konsistenz | WARNING | Vorjahreswerte = 0 wenn Erstjahr |
-| 10 | Ergebnisverwendung | ERROR | Ausschüttungsbetrag > 0 wenn nicht Thesaurierung |
-| 11 | Wirtschaftsjahr-Dauer | WARNING | ≤ 18 Monate |
+| 10 | Ergebnisverwendung | ERROR | Bekannter Wert; Ausschüttungsbetrag > 0 wenn nicht Thesaurierung |
+| 11 | Wirtschaftsjahr-Dauer | ERROR | ≤ 12 Monate (§ 240 Abs. 2 HGB), Beginn vor Ende; Vorjahresbeginn (B29) plausibel |
 | 12 | Bilanzstichtag | ERROR | Muss = Wirtschaftsjahr-Ende |
+| 13 | PLZ | ERROR | 5 Ziffern |
+| 14 | Größenklasse, Übermittlungsanlass | ERROR | Nur die Werte der Auswahlliste |
+| 15 | Gesellschafter | ERROR | Mindestens einer, Art bekannt, volle Euro, Summe = gezeichnetes Kapital |
+| 16 | Zwischensummen | ERROR | Jede Summenzeile = Summe ihrer Einzelposten; in der Bilanz darf eine Gruppe nur als Summe ausgefüllt sein (Auffangposition) |
+| 17 | „davon“-Zeilen | ERROR | Ausgefüllt, sobald die Hauptzeile einen Betrag hat (0 ist erlaubt), und höchstens so hoch wie diese |
+| 18 | Unzulässige Posten | ERROR | Keine selbst geschaffenen Schutzrechte, latenten Steuern, aktiven Unterschiedsbeträge (steuerlich unzulässig) und keine außerordentlichen Posten (entfallen seit BilRUG) |
+| 19 | Fehlbetrag | ERROR | Negatives Eigenkapital steht auf der Aktivseite (§ 268 Abs. 3 HGB) |
+| 20 | Anlagenspiegel | ERROR | Je Zeile: Vorjahr + Zugänge − Abgänge − Abschreibungen = aktuelles Jahr; Abschreibungen passen zur GuV |
+| 21 | Kapitalentwicklung | ERROR / WARNING | ERROR, wenn das Eigenkapital stärker sinkt, als Ergebnis und Ausschüttungen (B28) erklären; WARNING, wenn Einlagen nicht zur Änderung von gezeichnetem Kapital und Kapitalrücklage passen |
 
 **Hinweis zu Regel 3:** Die Rechtsform stammt aus Stammdaten B6 und steuert die Kapitalprüfung:
 
@@ -533,15 +496,13 @@ Alle Regeln werden in Schritt 2 der Pipeline geprüft. Fehler (ERROR) brechen de
 | 2 | EXCEL_PARSE_ERROR | Excel-Datei konnte nicht gelesen werden (fehlende Sheets, falsches Format) |
 | 3 | VALIDATION_FAILED | Mindestens eine Validierungsregel fehlgeschlagen |
 | 4 | XBRL_GENERATION_FAILED | XBRL-Generierung fehlgeschlagen |
-| 5 | XBRL_FILE_NOT_FOUND | Per `--xbrl` angegebene Datei nicht gefunden |
 | 6 | CONFIG_LOAD_FAILED | Taxonomie- oder BuFa-Config fehlt oder ungültig |
-| 10 | ERIC_INIT_FAILED | ERiC-SDK Initialisierung fehlgeschlagen |
+| 10 | ERIC_INIT_FAILED | ERiC-SDK fehlt oder Initialisierung fehlgeschlagen; es wurde nichts übermittelt |
 | 11 | ERIC_CERT_LOAD_FAILED | Zertifikat konnte nicht geladen werden |
 | 12 | ERIC_VALIDATION_FAILED | ERiC-Validierung fehlgeschlagen |
 | 13 | ERIC_SUBMIT_FAILED | Übermittlung vom Finanzamt abgelehnt |
-| 14 | ERIC_TIMEOUT | Netzwerk-Timeout bei ELSTER-Kommunikation |
-| 20 | STEUERNUMMER_CONVERT_FAILED | Steuernummer-Konvertierung fehlgeschlagen |
 | 99 | UNKNOWN_ERROR | Unbehandelter Fehler (Details in Log-Datei) |
+| > 100 | — | Ungültige Kommandozeile, z.B. angegebene Datei existiert nicht |
 
 Verwendung in Skripten:
 
@@ -564,6 +525,8 @@ fi
 
 - Prüfen, ob die Datei im `.xlsx`-Format vorliegt (nicht `.xls`)
 - Prüfen, ob die Sheets `Stammdaten`, `Bilanz` und `GuV` vorhanden sind
+- Die Meldung nennt Blatt und Zelle: Beträge müssen Zahlen sein, Datumsangaben `TT.MM.JJJJ`
+- „Formel ohne berechnetes Ergebnis“: Datei in Excel oder LibreOffice öffnen und speichern
 - Prüfen, ob die Datei nicht beschädigt oder durch ein anderes Programm gesperrt ist
 
 ### „FEHLER: Config laden fehlgeschlagen"
@@ -571,7 +534,7 @@ fi
 **Exit-Code:** 6
 
 - Prüfen, ob `config/taxonomie-6.8.json` und `config/bufa-verzeichnis.json` existieren
-- Das Tool sucht relativ zum aktuellen Arbeitsverzeichnis
+- Gesucht wird in `./config`, danach im Projektverzeichnis des Builds (wichtig, wenn das Projekt verschoben wurde)
 - Alternativ explizit angeben: `--taxonomie /pfad/zu/taxonomie.json`
 
 ### „FEHLER: Validierung fehlgeschlagen"
@@ -581,9 +544,10 @@ fi
 - Die Fehlermeldungen zeigen genau welche Regel(n) verletzt sind
 - Häufige Ursachen:
   - Bilanz nicht ausgeglichen (Aktiva ≠ Passiva)
-  - Steuernummer im falschen Format (richtig: `12/345/67890`)
+  - Steuernummer im falschen Format (richtig z.B. `12/345/67890`)
   - Handelsregisternummer ohne „HRB" Präfix
   - Ausschüttungsbetrag fehlt bei Ergebnisverwendung „ausschuettung"
+  - Alte Vorlage ohne Blatt „Gesellschafter“: Werte in die aktuelle Vorlage übertragen
   - Rechtsform in B6 leer oder unbekannt (erlaubt: `GmbH`, `UG (haftungsbeschränkt)`)
   - Gezeichnetes Kapital unter dem Mindestkapital der Rechtsform (GmbH 25.000 EUR, UG 1 EUR)
 
@@ -602,9 +566,11 @@ fi
 - Zertifikat muss im .pfx-Format vorliegen
 - Zertifikat darf nicht abgelaufen sein
 
-### ERiC-Validierung schlägt fehl, aber Versand wird trotzdem versucht
+### ERiC-Validierung schlägt fehl
 
-Das ist gewolltes Verhalten. Die lokale ERiC-Validierung ist strenger als die Serverseite. Bei lokalen Validierungsfehlern wird trotzdem ein Versand versucht, da der Server die Daten möglicherweise akzeptiert. Die Warnungen werden in der Konsole angezeigt.
+**Exit-Code:** 12
+
+Die Übermittlung wird abgebrochen, es wird nichts gesendet. Die Meldungen von ERiC stehen in der Konsole und nennen die betroffene Position.
 
 ### macOS: „Library not loaded" bei ERiC-SDK
 
@@ -634,7 +600,7 @@ Das ERiC-SDK benötigt ein `plugins/`-Verzeichnis. Sicherstellen, dass es im `li
 
 - **Keine Telemetrie**, keine Cloud-Anbindung, keine Analytics
 - XBRL-Dateien werden nur lokal gespeichert (außer beim ELSTER-Versand)
-- Transfer-History enthält **keine** Bilanzzahlen — nur Ticket + Zeitstempel
+- Transfer-History enthält **keine** Bilanzzahlen — nur Ticket, Zeitstempel, Steuernummer und Wirtschaftsjahr
 - Alle Daten verbleiben auf dem lokalen Rechner
 
 ### Empfehlungen
@@ -651,7 +617,7 @@ Das ERiC-SDK benötigt ein `plugins/`-Verzeichnis. Sicherstellen, dass es im `li
 ### Nur validieren
 
 ```bash
-./ebilanz-submit --validate bilanz-2024.xlsx
+./ebilanz-submit --validate bilanz-2025.xlsx
 ```
 
 Prüft die Excel-Datei auf Fehler, ohne XBRL zu generieren oder zu senden.
@@ -659,15 +625,15 @@ Prüft die Excel-Datei auf Fehler, ohne XBRL zu generieren oder zu senden.
 ### XBRL generieren und lokal speichern
 
 ```bash
-./ebilanz-submit --output ./output bilanz-2024.xlsx
+./ebilanz-submit --output ./output bilanz-2025.xlsx
 ```
 
-Generiert `output/ebilanz-2024.xbrl` und `output/ebilanz-2024-elster.xml`. Kein Versand.
+Generiert `output/ebilanz-2025.xbrl` und, wenn eine HerstellerID angegeben ist, `output/ebilanz-2025-elster.xml`. Kein Versand.
 
 ### Test-Versand an Vorproduktion
 
 ```bash
-./ebilanz-submit --test --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --test --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 Sendet an den ELSTER-Testserver. Kein Effekt auf echte Steuerdaten.
@@ -675,38 +641,38 @@ Sendet an den ELSTER-Testserver. Kein Effekt auf echte Steuerdaten.
 ### Echtversand mit interaktivem Passwort
 
 ```bash
-./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 # Passwort wird interaktiv abgefragt
 ```
 
 ### Echtversand mit Passwort-Parameter
 
 ```bash
-./ebilanz-submit --cert zertifikat.pfx --password "meinPasswort" bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx --password "meinPasswort" bilanz-2025.xlsx
 ```
 
-**Achtung:** Passwort erscheint in der Shell-History. Nur für automatisierte Pipelines verwenden.
+**Achtung:** Das Passwort erscheint in der Shell-History. Für Skripte besser die Umgebungsvariable `EBILANZ_CERT_PASSWORD` verwenden.
 
 ### XBRL generieren UND gleichzeitig senden
 
 ```bash
-./ebilanz-submit --output ./output --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --output ./output --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 Speichert die XBRL-Dateien lokal und sendet gleichzeitig ans Finanzamt.
 
-### Bereits generierte XBRL erneut senden
+### Gespeicherte ELSTER-Datei erneut senden
 
 ```bash
-./ebilanz-submit --xbrl ./output/ebilanz-2024.xbrl --cert zertifikat.pfx
+./ebilanz-submit --xbrl ./output/ebilanz-2025-elster.xml --cert zertifikat.pfx
 ```
 
-Überspringt Excel-Parsing und XBRL-Generierung. Nützlich zum erneuten Senden nach einem Netzwerkfehler.
+Überspringt Excel-Parsing und XBRL-Generierung. Nützlich nach einem Netzwerkfehler. Vorher im ELSTER-Portal prüfen, ob die erste Übermittlung angekommen ist.
 
 ### Verbose-Modus mit eigener Log-Datei
 
 ```bash
-./ebilanz-submit --verbose --log debug.log --validate bilanz-2024.xlsx
+./ebilanz-submit --verbose --log debug.log --validate bilanz-2025.xlsx
 ```
 
 Zeigt Debug-Informationen und schreibt das ausführliche Log in `debug.log`.
@@ -714,7 +680,7 @@ Zeigt Debug-Informationen und schreibt das ausführliche Log in `debug.log`.
 ### Stille Ausführung (für Skripte)
 
 ```bash
-./ebilanz-submit --quiet --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --quiet --cert zertifikat.pfx bilanz-2025.xlsx
 echo "Exit-Code: $?"
 ```
 
@@ -723,7 +689,7 @@ Gibt nur Fehler aus. Ergebnis über Exit-Code prüfen.
 ### Eigene HerstellerID verwenden
 
 ```bash
-./ebilanz-submit --hersteller-id 99999 --test --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --hersteller-id 99999 --test --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 ### Alternative Konfigurationsdateien
@@ -732,21 +698,21 @@ Gibt nur Fehler aus. Ergebnis über Exit-Code prüfen.
 ./ebilanz-submit \
     --taxonomie /pfad/zu/taxonomie-7.0.json \
     --bufa /pfad/zu/bufa-verzeichnis.json \
-    --validate bilanz-2024.xlsx
+    --validate bilanz-2025.xlsx
 ```
 
 ### Typischer Workflow
 
 ```bash
 # 1. Erst validieren
-./ebilanz-submit --validate bilanz-2024.xlsx
+./ebilanz-submit --validate bilanz-2025.xlsx
 
 # 2. XBRL prüfen
-./ebilanz-submit --output ./output bilanz-2024.xlsx
+./ebilanz-submit --output ./output bilanz-2025.xlsx
 
 # 3. Test-Versand
-./ebilanz-submit --test --output ./output --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --test --output ./output --cert zertifikat.pfx bilanz-2025.xlsx
 
 # 4. Echtversand
-./ebilanz-submit --output ./output --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --output ./output --cert zertifikat.pfx bilanz-2025.xlsx
 ```

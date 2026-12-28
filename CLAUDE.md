@@ -11,7 +11,7 @@
 
 **Für wen:** Solo-Unternehmer mit kleiner GmbH oder UG (haftungsbeschränkt) (§266 Abs. 1 HGB), die keine teure Steuerberater-Software benötigen.
 
-**Scope:** GmbH und UG (haftungsbeschränkt) — beide Rechtsformtyp "KST" (Technischer Leitfaden HGB-Taxonomie, Kap. B.4.1) —, keine AG und keine Personengesellschaften; nur Bilanz + GuV (Gesamtkostenverfahren), keine Kapitalflussrechnung, kein Anhang, kein Lagebericht. Ausführliches Lastenheft: `docs/lastenheft-ebilanz-cli-tool.md`
+**Scope:** GmbH und UG (haftungsbeschränkt) — beide Rechtsformtyp "KST" (Technischer Leitfaden HGB-Taxonomie, Kap. B.4.1) —, keine AG und keine Personengesellschaften; nur Bilanz + GuV (Gesamtkostenverfahren), keine Kapitalflussrechnung, kein Anhang, kein Lagebericht. Ausführliches Lastenheft: `lastenheft.md`
 
 ---
 
@@ -42,6 +42,8 @@ ebilanz-tool/
 ├── CMakeLists.txt                    # Haupt-CMake
 ├── CLAUDE.md                         # ← Du bist hier
 ├── README.md
+├── TEMPLATE_GUIDE.md                 # Beschreibung der Excel-Vorlage
+├── lastenheft.md
 ├── LICENSE
 ├── config/
 │   ├── taxonomie-6.8.json            # XBRL-Tag-Mapping (austauschbar bei Updates)
@@ -62,8 +64,16 @@ ebilanz-tool/
 │   ├── taxonomie_config.h / .cpp     # JSON-Config für Taxonomie-Mapping
 │   ├── logger.h / .cpp               # spdlog Setup
 │   ├── models.h                      # Alle Datenstrukturen
+│   ├── positionen.h                  # Zeilen, Summen und „davon“-Zeilen von Bilanz und GuV
+│   ├── elster_wrapper.h / .cpp       # ElsterBasis-Umschlag
 │   └── utils.h / .cpp                # Hilfsfunktionen
+├── scripts/
+│   ├── add_dropdowns.py              # Auswahllisten in die Vorlage schreiben
+│   └── xbrl_to_xlsx.py               # XBRL zur Kontrolle als Excel ausgeben
 ├── tests/
+│   ├── fixtures.h                    # Zusammenhängendes Beispielunternehmen
+│   ├── workbook.h                    # Schreibt Vorlage und Testdateien
+│   ├── create_test_data.cpp
 │   ├── test_excel_parser.cpp
 │   ├── test_validator.cpp
 │   ├── test_xbrl_generator.cpp
@@ -73,9 +83,7 @@ ebilanz-tool/
 │       ├── test-bilanz-erstjahr.xlsx
 │       └── test-bilanz-invalid.xlsx
 └── docs/
-    ├── lastenheft-ebilanz-cli-tool.md
-    ├── MANUAL.md
-    └── XBRL_MAPPING.md
+    └── MANUAL.md
 ```
 
 ---
@@ -84,7 +92,7 @@ ebilanz-tool/
 
 ```bash
 # Dependencies installieren (macOS)
-brew install xlnt pugixml cli11 spdlog nlohmann-json catch2
+brew install cmake pugixml cli11 spdlog nlohmann-json catch2
 
 # Build
 cmake -B build -DCMAKE_BUILD_TYPE=Debug
@@ -99,7 +107,7 @@ cd build && ctest --output-on-failure
 ```
 
 **ERiC-SDK Setup (manuell):**
-Das ERiC-SDK ist proprietär und muss von https://www.elster.de/elsterweb/entwickler heruntergeladen werden. Entpacken nach `external/eric-sdk/`. Die Library wird per CMake manuell gelinkt — nicht über find_package.
+Das ERiC-SDK ist proprietär und muss von https://www.elster.de/elsterweb/entwickler heruntergeladen werden. Entpacken nach `external/eric-sdk/`. Die Library wird per CMake manuell gelinkt — nicht über find_package. `WITH_ERIC` ist automatisch an, wenn das SDK dort liegt.
 
 ---
 
@@ -133,10 +141,10 @@ Excel (.xlsx)
 ```
 
 **Steuernummer-Konvertierung:**
-Die vereinfachte Steuernummer (XX/XXX/XXXXX) + BuFa-Nr (4-stellig) muss in die bundeseinheitliche 13-stellige Steuernummer konvertiert werden. Die Konvertierung ist Bundesland-spezifisch. Regeln aus `config/bufa-verzeichnis.json` laden.
+Die vereinfachte Steuernummer (XX/XXX/XXXXX) + BuFa-Nr (4-stellig) muss in die bundeseinheitliche 13-stellige Steuernummer konvertiert werden: BuFa-Nr + `0` + letzte acht Ziffern, in allen Ländern gleich. Die Schreibweise unterscheidet sich je Land; `config/bufa-verzeichnis.json` ordnet BuFa-Nummern den Ländern zu.
 
 **Taxonomie-Mapping:**
-Das Mapping HGB-Position → XBRL-Tag ist in `config/taxonomie-6.8.json` konfiguriert, NICHT hard-coded. Bei jährlichen Taxonomie-Updates wird nur die JSON-Datei ausgetauscht.
+Das Mapping HGB-Position → XBRL-Tag ist in `config/taxonomie-6.8.json` konfiguriert, NICHT hard-coded. `mapping` enthält nur Einzelposten; alle Summen rechnet der Generator über `summen` (amtliche Calculation-Linkbases) und bricht ab, wenn sie von den eingetragenen Summen abweichen.
 
 **Auffangpositionen:**
 Wenn Detailpositionen in der Bilanz nicht befüllt sind (= 0), muss der Gesamtwert in die XBRL-Auffangposition geschrieben werden. Dies ist ein Pflichtmechanismus der HGB-Taxonomie.
@@ -147,50 +155,9 @@ Wenn Detailpositionen in der Bilanz nicht befüllt sind (= 0), muss der Gesamtwe
 
 Die zentralen Structs — bei Änderungen hier zuerst aktualisieren:
 
-```cpp
-struct Stammdaten {
-    std::string steuernummer;          // Vereinfacht: XX/XXX/XXXXX
-    std::string steuernummerBund;      // Bundeseinheitlich: 13-stellig
-    std::string finanzamtsNummer;      // BuFa-Nr: 4-stellig
-    std::string firmenname;
-    std::string rechtsform;            // "gmbh" | "ug"
-    std::string strasse;
-    std::string plz;
-    std::string ort;
-    std::string geschaeftsfuehrer;
-    std::string handelsregisterNr;     // HRB XXXXX
-    std::string registergericht;
-    std::string wirtschaftsjahrVon;    // ISO: YYYY-MM-DD
-    std::string wirtschaftsjahrBis;    // ISO: YYYY-MM-DD
-    std::string bilanzstichtag;        // ISO: YYYY-MM-DD
-    std::string wzCode;                // optional
-    std::string uebermittlungsanlass;  // "erstmalig" | "korrigiert"
-    std::string bilanzaufstellung;     // "handelsrecht"
-    bool erstjahr;                     // Steuert Vorjahr-Handling
-    std::string ergebnisverwendung;    // "thesaurierung" | "ausschuettung" | "teilausschuettung"
-    double ausschuettungsbetrag;
-};
-
-struct BilanzData {
-    // Aktiva — jede Position einzeln + Summen
-    // Vorjahreswerte als separate Map oder parallele Felder
-    std::map<std::string, double> positionen;       // posId → Betrag
-    std::map<std::string, double> vorjahrPositionen; // posId → Vorjahres-Betrag
-    double summeAktiva;
-    double summePassiva;
-    double gezeichnetesKapital;
-    double jahresueberschuss;
-    // Vorjahr
-    double vorjahr_summeAktiva;
-    double vorjahr_summePassiva;
-};
-
-struct GuVData {
-    std::map<std::string, double> positionen;
-    std::map<std::string, double> vorjahrPositionen;
-    double jahresueberschuss;
-};
-```
+- `Stammdaten` (Sheets „Stammdaten“ und „Gesellschafter“), `Gesellschafter`, `BilanzData`, `GuVData`: Beträge liegen als Map `posId → Betrag`, das Vorjahr und die Bewegungen des Anlagevermögens (`zugaenge`, `abgaenge`, `abschreibungen`) in eigenen Maps.
+- **`src/positionen.h` ist die einzige Quelle für das Layout der Sheets „Bilanz“ und „GuV“**: posId, Zeile, Beschriftung, Zwischensummen und „davon“-Zeilen. Parser, Validator, Vorlagen-Generator und Tests lesen dieselben Tabellen.
+- „davon“-Zeilen fehlen in der Map, wenn die Zelle leer ist (nicht beantwortet ≠ 0).
 
 ---
 
@@ -198,22 +165,33 @@ struct GuVData {
 
 Diese Regeln MÜSSEN alle implementiert sein. Wenn du eine Validierung änderst, aktualisiere diese Liste:
 
-| # | Check | Typ | Bedingung |
-|---|---|---|---|
-| 1 | Bilanz ausgeglichen | ERROR | `abs(summeAktiva - summePassiva) < 0.01` |
-| 2 | Jahresüberschuss konsistent | ERROR | `abs(bilanz.jahresueberschuss - guv.jahresueberschuss) < 0.01` |
-| 3 | Rechtsform & Mindestkapital | ERROR / WARNING | `rechtsform` ∈ {`"gmbh"`, `"ug"`}, sonst ERROR und keine Kapitalprüfung; `"gmbh"` → `gezeichnetesKapital >= 25000.0` (ERROR, § 5 Abs. 1 GmbHG); `"ug"` → `>= 1.0` (ERROR, § 5a Abs. 1 GmbHG) und WARNING ab `25000.0`; `"ug"` + `ausschuettungsbetrag > 0.75 * guv.jahresueberschuss` → WARNING (§ 5a Abs. 3 GmbHG) |
-| 4 | Steuernummer Format | ERROR | Regex `\d{2}/\d{3}/\d{5}` |
-| 5 | BuFa-Nummer | ERROR | Regex `\d{4}` |
-| 6 | Bundeseinh. Steuernummer | ERROR | 13-stellig numerisch |
-| 7 | Handelsregister | ERROR | Regex `HRB\s*\d+` |
-| 8 | Pflichtfelder | ERROR | Alle Pflichtfelder non-empty |
+| # | Regel | Typ | Bedingung |
+|---|-------|-----|-----------|
+| 1 | Bilanz ausgeglichen | ERROR | \|Aktiva − Passiva\| < 0,01 EUR, auch im Vorjahr (Spalte D) |
+| 2 | Jahresüberschuss konsistent | ERROR | \|Bilanz-JÜ − GuV-JÜ\| < 0,01 EUR |
+| 3 | Rechtsform & Mindestkapital | ERROR / WARNING | GmbH ≥ 25.000 EUR, UG (haftungsbeschränkt) ≥ 1 EUR |
+| 4 | Steuernummer-Format | ERROR | Schreibweise eines Bundeslandes, z.B. `12/345/67890`, `123/456/78901`, `123/4567/8901`, `12345/67890` |
+| 5 | BuFa-Nummer | ERROR | 4 Ziffern |
+| 6 | Bundeseinheitl. Steuernummer | ERROR | 13 Ziffern (wird berechnet, wenn B3 leer ist) |
+| 7 | Handelsregisternummer | ERROR | `HRB` und Nummer, Zusatz des Gerichts erlaubt (`HRB 12345 B`) |
+| 8 | Pflichtfelder | ERROR | Alle Pflichtfelder nicht leer |
 | 9 | Erstjahr-Konsistenz | WARNING | Vorjahreswerte = 0 wenn Erstjahr |
-| 10 | Ergebnisverwendung | ERROR | Ausschüttungsbetrag > 0 wenn nicht Thesaurierung |
-| 11 | Wirtschaftsjahr Dauer | WARNING | ≤ 18 Monate |
+| 10 | Ergebnisverwendung | ERROR | Bekannter Wert; Ausschüttungsbetrag > 0 wenn nicht Thesaurierung |
+| 11 | Wirtschaftsjahr-Dauer | ERROR | ≤ 12 Monate (§ 240 Abs. 2 HGB), Beginn vor Ende; Vorjahresbeginn (B29) plausibel |
 | 12 | Bilanzstichtag | ERROR | Muss = Wirtschaftsjahr-Ende |
+| 13 | PLZ | ERROR | 5 Ziffern |
+| 14 | Größenklasse, Übermittlungsanlass | ERROR | Nur die Werte der Auswahlliste |
+| 15 | Gesellschafter | ERROR | Mindestens einer, Art bekannt, volle Euro, Summe = gezeichnetes Kapital |
+| 16 | Zwischensummen | ERROR | Jede Summenzeile = Summe ihrer Einzelposten; in der Bilanz darf eine Gruppe nur als Summe ausgefüllt sein (Auffangposition) |
+| 17 | „davon“-Zeilen | ERROR | Ausgefüllt, sobald die Hauptzeile einen Betrag hat (0 ist erlaubt), und höchstens so hoch wie diese |
+| 18 | Unzulässige Posten | ERROR | Keine selbst geschaffenen Schutzrechte, latenten Steuern, aktiven Unterschiedsbeträge (steuerlich unzulässig) und keine außerordentlichen Posten (entfallen seit BilRUG) |
+| 19 | Fehlbetrag | ERROR | Negatives Eigenkapital steht auf der Aktivseite (§ 268 Abs. 3 HGB) |
+| 20 | Anlagenspiegel | ERROR | Je Zeile: Vorjahr + Zugänge − Abgänge − Abschreibungen = aktuelles Jahr; Abschreibungen passen zur GuV |
+| 21 | Kapitalentwicklung | ERROR / WARNING | ERROR, wenn das Eigenkapital stärker sinkt, als Ergebnis und Ausschüttungen (B28) erklären; WARNING, wenn Einlagen nicht zur Änderung von gezeichnetem Kapital und Kapitalrücklage passen |
 
-Regel-IDs (werden in den Tests wörtlich geprüft): `rechtsform`, `gmbh_kapital`, `ug_kapital`, `ug_ruecklage`. Die Rechtsform kommt normalisiert als `"gmbh"` / `"ug"` aus `excel_parser.cpp` (Stammdaten B6: `GmbH` bzw. `UG (haftungsbeschränkt)`) und steuert in `xbrl_generator.cpp` das legalStatus-Element (`...legalStatus.legalStatus.GMBH` / `...legalStatus.legalStatus.UG`).
+Regel-IDs in dieser Reihenfolge (werden in den Tests wörtlich geprüft): `bilanz_ausgeglichen`; `jahresueberschuss_konsistent`; `rechtsform`, `gmbh_kapital`, `ug_kapital`, `ug_ruecklage`; `steuernummer_format`; `bufa_format`; `bundessteuernummer_format`; `handelsregister_format`; `pflichtfelder`; `erstjahr_konsistenz`; `ergebnisverwendung`; `wirtschaftsjahr_dauer`; `bilanzstichtag`; `plz_format`; `groessenklasse`, `uebermittlungsanlass`; `gesellschafter`; `summen_bilanz`, `summen_guv`; `davon_position`; `steuerlich_unzulaessig`, `ao_ergebnis`; `fehlbetrag`; `anlagenspiegel`; `kapitalentwicklung`.
+
+Zu Regel 3: `gmbh_kapital` ERROR unter 25.000 EUR (§ 5 Abs. 1 GmbHG); `ug_kapital` ERROR unter 1 EUR (§ 5a Abs. 1 GmbHG), WARNING ab 25.000 EUR; `ug_ruecklage` WARNING bei `ausschuettungsbetrag > 0.75 * jahresueberschuss` (§ 5a Abs. 3 GmbHG). Die Rechtsform kommt normalisiert als `"gmbh"` / `"ug"` aus `excel_parser.cpp` (Stammdaten B6: `GmbH` bzw. `UG (haftungsbeschränkt)`) und steuert in `xbrl_generator.cpp` das legalStatus-Element (`...legalStatus.legalStatus.GMBH` / `...legalStatus.legalStatus.UG`).
 
 ---
 
@@ -234,7 +212,9 @@ Optionen:
   -p, --password       Zertifikat-Passwort (besser: Umgebungsvariable EBILANZ_CERT_PASSWORD;
                        sonst interaktiv ohne Echo). Der argv-Wert wird nach dem Parsen überschrieben.
   -o, --output <dir>   XBRL-Datei speichern
-  -x, --xbrl <file>    XBRL direkt senden (skip Excel-Parsing)
+  -x, --xbrl <file>    Gespeicherte ELSTER-Datei (*-elster.xml) direkt senden (skip Excel-Parsing)
+      --hersteller-id  ELSTER-HerstellerID (Pflicht für Versand; alternativ Stammdaten B24)
+      --taxonomie, --bufa  Andere Config-Dateien (Standard: ./config, sonst Projektverzeichnis)
       --verbose        Debug-Level Ausgabe
       --quiet          Nur Fehler
       --log <file>     Log-Datei (default: ./ebilanz.log)
@@ -293,28 +273,13 @@ HAOE-Einheitsbilanz ab („keine Handelsbilanz vor", Fehlercode 170205105). Dahe
 ### Identifier
 Der Entity-Identifier ist die **bundeseinheitliche 13-stellige Steuernummer** (nicht das vereinfachte Format). Schema: `http://www.rzf-nrw.de/Steuernummer`
 
-### Taxonomie-Config Format
-```json
-{
-  "version": "6.8",
-  "namespace": "http://www.xbrl.de/taxonomies/de-gaap-ci-2024-...",
-  "schemaRef": "http://...",
-  "mapping": {
-    "immaterielleVG_konzessionen": "de-gaap-ci:bs.ass.fixAss.intangAss.concessionsPIR",
-    "sachanlagen_bga": "de-gaap-ci:bs.ass.fixAss.tan.otherEq",
-    ...
-  },
-  "auffangpositionen": {
-    "immaterielleVG": "de-gaap-ci:bs.ass.fixAss.intangAss.other",
-    ...
-  },
-  "mussfelder": [
-    "de-gaap-ci:bs.ass",
-    "de-gaap-ci:bs.eqLiab",
-    ...
-  ]
-}
-```
+### Taxonomie-Config
+Aufbau und Beispiel: `docs/MANUAL.md`, Abschnitt „Konfigurationsdateien“.
+
+### Prüfen ohne ERiC
+Schema, Dimensionen und Summen lassen sich mit [Arelle](https://arelle.org) gegen die amtliche Taxonomie prüfen
+(`arelleCmdLine --file ebilanz-JJJJ.xbrl --validate --calcDecimals`). Die Regeln des Finanzamts (Mussfelder,
+steuerliche Zulässigkeit) prüft nur ERiC.
 
 ---
 
@@ -323,9 +288,9 @@ Der Entity-Identifier ist die **bundeseinheitliche 13-stellige Steuernummer** (n
 ### Was MUSS getestet sein
 - Jede Validierungsregel (positive + negative Cases)
 - Steuernummer-Konvertierung (mindestens 3 Bundesländer)
-- Excel-Parsing aller 4 Daten-Sheets
-- XBRL-Generierung mit current + prior Contexts
-- Erstjahr-Handling (Vorjahre = 0, prior-Context trotzdem vorhanden)
+- Excel-Parsing aller 4 Daten-Sheets und der Weg Excel → XBRL
+- XBRL-Generierung: keine prior-Contexts, jede Summe = Summe der Details
+- Erstjahr-Handling (Vorjahreswerte bleiben unberücksichtigt)
 - Auffangpositionen-Logik
 - Error-Code-Mapping
 - CLI Argument-Parsing (alle Flags)
@@ -354,16 +319,16 @@ Oder CMake-Option: `-DWITH_ERIC_TESTS=ON`
 ## Häufige Aufgaben
 
 ### Neue Bilanzposition hinzufügen
-1. Position in `models.h` → `BilanzData` ergänzen
-2. Excel-Zelle in `excel_parser.cpp` → `readBilanz()` mappen
-3. XBRL-Tag in `config/taxonomie-6.8.json` → `mapping` eintragen
-4. Test in `test_excel_parser.cpp` ergänzen
-5. Ggf. Auffangposition in Config prüfen
+1. Zeile in `src/positionen.h` ergänzen und in die passende Zwischensumme aufnehmen
+2. XBRL-Tag in `config/taxonomie-6.8.json` → `mapping` eintragen, übergeordnete Summen in `summen`, ggf. Auffangposition
+3. Beschriftung in `scripts/xbrl_to_xlsx.py` ergänzen
+4. Vorlage neu erzeugen: `create_test_data`, danach `python scripts/add_dropdowns.py`
+5. Tests: „Taxonomie-Config passt zur Positionstabelle“ meldet Lücken; das XBRL-Ergebnis gegen die Taxonomie prüfen (z.B. mit Arelle)
 
 ### Taxonomie-Version aktualisieren
 1. Neue `config/taxonomie-X.Y.json` erstellen
 2. Namespace-URI und Schema-Ref aktualisieren
-3. Mapping-Änderungen eintragen
+3. Änderungen in `mapping`, `summen`, `auffangpositionen` und `mussfelder` eintragen; Tags in `xbrl_generator.cpp` (STU, BAL, BVV, GCD) mitprüfen
 4. Alte Config als Referenz behalten
 5. Tests mit neuer Config durchlaufen lassen
 
@@ -387,7 +352,7 @@ Oder CMake-Option: `-DWITH_ERIC_TESTS=ON`
 
 5. **Windows vs. POSIX:** Die interaktive Passwort-Eingabe (`readPassword()`) braucht platform-spezifischen Code. `#ifdef _WIN32` verwenden.
 
-6. **Steuernummer-Konvertierung:** Die Regeln sind Bundesland-spezifisch und nicht trivial. Immer aus Config laden, nie hard-coden.
+6. **Windows-Pfade:** Programm und Tests tragen `src/utf8.manifest` (UTF-8 als Prozess-Codepage), sonst scheitern Dateinamen mit Umlauten.
 
 7. **XBRL Auffangpositionen:** Wenn ALLE Detailpositionen einer Gruppe 0 sind, die Summe aber auch 0, dann muss die Auffangposition NICHT befüllt werden. Nur wenn eine Summe > 0 ist aber keine Detailposition, greift die Auffangposition.
 
@@ -395,7 +360,7 @@ Oder CMake-Option: `-DWITH_ERIC_TESTS=ON`
 
 ## Referenzen
 
-- **Lastenheft (vollständig):** `docs/lastenheft-ebilanz-cli-tool.md`
+- **Lastenheft (vollständig):** `lastenheft.md`
 - **ELSTER Entwickler-Portal:** https://www.elster.de/elsterweb/entwickler
 - **HGB-Taxonomie:** https://www.xbrl.de/taxonomie/
 - **xlnt Docs:** https://github.com/tfussell/xlnt

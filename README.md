@@ -35,17 +35,18 @@ A legal requirement should not be paywalled. `ebilanz-submit` is the missing fre
 - ✅ Bilanz + GuV (Gesamtkostenverfahren)
 - ❌ Keine Kapitalflussrechnung
 - ❌ Kein Anhang, kein Lagebericht
+- 📅 Taxonomie 6.8: Wirtschaftsjahre, die nach dem 31.12.2024 beginnen. Für Wirtschaftsjahre ab 2026 ist eine neuere Taxonomie nötig (siehe Contributing).
 
 ---
 
 ## Features
 
 ✅ **Excel-basierte Dateneingabe** — Einfaches Template statt komplizierter Software
-✅ **Automatische Validierung** — 12 Prüfregeln für korrekte Bilanzen
-✅ **HGB Taxonomie 6.8** — Aktuelle XBRL-Standards
+✅ **Automatische Validierung** — 21 Prüfregeln für korrekte Bilanzen
+✅ **HGB Taxonomie 6.8** — mit Anlagenspiegel, Überleitungsrechnung und Betriebsvermögensvergleich
 ✅ **ElsterBasis-Wrapper** — Korrekte XML-Struktur für ELSTER
 ✅ **Test-Modus** — Vorproduktion-Server zum Testen
-✅ **macOS-native** — Entwickelt und getestet auf macOS
+✅ **macOS, Linux, Windows** — Versand über ERiC nur auf macOS und Windows
 
 ---
 
@@ -61,10 +62,12 @@ brew install cmake pugixml cli11 spdlog nlohmann-json catch2
 
 ```bash
 git clone <repository-url>
-cd ebilanz
+cd <verzeichnis>
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(sysctl -n hw.ncpu)
+cmake --build build --parallel
 ```
+
+Der Build funktioniert ohne ERiC-SDK: Validieren und XBRL-Dateien erzeugen geht sofort, nur der **Versand** braucht das SDK (siehe „ERiC SDK Setup“). Windows: siehe [`docs/MANUAL.md`](docs/MANUAL.md#installation).
 
 ### 3. Excel-Template ausfüllen
 
@@ -73,11 +76,14 @@ Nutze `templates/ebilanz-template.xlsx`:
 | Sheet | Inhalt |
 |-------|--------|
 | **Stammdaten** | Firmendaten, Steuernummer, BuFa-Nr, Wirtschaftsjahr |
-| **Bilanz** | Aktiva & Passiva nach HGB §266 (aktuelles + Vorjahr) |
+| **Gesellschafter** | Name, Art und Nennbetrag je Gesellschafter |
+| **Bilanz** | Aktiva & Passiva nach HGB §266 (aktuelles + Vorjahr), Bewegungen des Anlagevermögens |
 | **GuV** | Gewinn- und Verlustrechnung (Gesamtkostenverfahren) |
 
+Alle Felder erklärt [`TEMPLATE_GUIDE.md`](TEMPLATE_GUIDE.md). **Ab Version 1.2 wird die neue Vorlage benötigt** — Werte aus älteren Dateien bitte übertragen.
+
 **Hinweis:**
-- **Rechtsform** (Zeile 6): **Pflicht**, Dropdown mit `GmbH` oder `UG (haftungsbeschränkt)`. Steuert das Mindestkapital in der Validierung und die Rechtsform im XBRL (`legalStatus.GMBH` bzw. `legalStatus.UG`). Ältere, von Hand angelegte Vorlagen ohne Eintrag in B6 werden jetzt mit einem Fehler abgewiesen — Zelle nachtragen.
+- **Rechtsform** (Zeile 6): **Pflicht**, Dropdown mit `GmbH` oder `UG (haftungsbeschränkt)`. Steuert das Mindestkapital in der Validierung und die Rechtsform im XBRL (`legalStatus.GMBH` bzw. `legalStatus.UG`).
 - **HerstellerID** (Zeile 24): **Pflicht** für die Übermittlung. Jeder Hersteller benötigt eine eigene, bei ELSTER registrierte HerstellerID — siehe Abschnitt „HerstellerID & DatenLieferant". Alternativ via `--hersteller-id`.
 - **DatenLieferant** (Zeile 25): Optional, falls abweichend vom Firmennamen
 
@@ -91,7 +97,8 @@ Prüft:
 - ✅ Bilanz ausgeglichen (Aktiva = Passiva)
 - ✅ Jahresüberschuss konsistent (Bilanz = GuV)
 - ✅ Gezeichnetes Kapital passend zur Rechtsform (GmbH ≥ 25.000 EUR, UG ≥ 1 EUR)
-- ✅ Steuernummer-Format korrekt
+- ✅ Steuernummer-Format korrekt (alle Bundesländer)
+- ✅ Zwischensummen, Anlagenspiegel und Kapitalentwicklung rechnerisch schlüssig
 - ✅ Alle Pflichtfelder vorhanden
 
 ### 5. XBRL generieren
@@ -101,8 +108,14 @@ Prüft:
 ```
 
 Erzeugt:
-- `/tmp/ebilanz-2024.xbrl` — Pure XBRL (zum Inspizieren)
-- `/tmp/ebilanz-2024-elster.xml` — ElsterBasis-Wrapper (zur Übermittlung)
+- `/tmp/ebilanz-2025.xbrl` — Pure XBRL (zum Inspizieren)
+- `/tmp/ebilanz-2025-elster.xml` — ElsterBasis-Wrapper (zur Übermittlung), nur mit HerstellerID
+
+Zur Kontrolle lässt sich die XBRL-Datei wieder als Excel-Tabelle ausgeben (benötigt `pip install openpyxl`):
+
+```bash
+python scripts/xbrl_to_xlsx.py /tmp/ebilanz-2025.xbrl
+```
 
 ### 6. Test-Übermittlung (optional)
 
@@ -110,7 +123,7 @@ Erzeugt:
 ./build/ebilanz-submit --test --cert zertifikat.pfx meine-bilanz.xlsx
 ```
 
-⚠️ **Hinweis:** ERiC SDK auf macOS hat Probleme mit Code-Signing der Plugin-Bibliotheken. Verwende stattdessen die generierten XML-Dateien für manuelle Übermittlung.
+Benötigt das ERiC-SDK. ⚠️ Auf macOS müssen dessen Bibliotheken dafür signiert werden, siehe „ERiC SDK Setup“.
 
 ---
 
@@ -163,7 +176,8 @@ ebilanz-submit [OPTIONEN] <bilanz.xlsx>
 |--------|-------------|
 | `-v, --validate` | Nur validieren, nicht übermitteln |
 | `-t, --test` | Test-Modus (Vorproduktion-Server) |
-| `-o, --output <dir>` | XBRL-Dateien speichern (ohne Übermittlung) |
+| `-o, --output <dir>` | XBRL-Dateien speichern; ohne `--cert` wird nichts übermittelt |
+| `-x, --xbrl <file>` | Gespeicherte ELSTER-Datei (`*-elster.xml`) direkt senden |
 
 ### Übermittlung
 
@@ -201,38 +215,39 @@ ebilanz-submit [OPTIONEN] <bilanz.xlsx>
 
 **Validierung:**
 ```bash
-./ebilanz-submit --validate bilanz-2024.xlsx
+./ebilanz-submit --validate bilanz-2025.xlsx
 ```
 
 **XBRL generieren (ohne Übermittlung):**
 ```bash
-./ebilanz-submit --output /tmp bilanz-2024.xlsx
+./ebilanz-submit --output /tmp bilanz-2025.xlsx
 ```
 
 **Test-Übermittlung:**
 ```bash
-./ebilanz-submit --test --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --test --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 **Produktiv-Übermittlung:**
 ```bash
-./ebilanz-submit --cert zertifikat.pfx bilanz-2024.xlsx
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
-**Mit Passwort-Datei:**
+**Passwort für Skripte** (ohne die Variable fragt das Programm interaktiv und ohne Echo):
 ```bash
-./ebilanz-submit --cert zertifikat.pfx --password "Geheim123!" bilanz-2024.xlsx
+read -rs EBILANZ_CERT_PASSWORD && export EBILANZ_CERT_PASSWORD
+./ebilanz-submit --cert zertifikat.pfx bilanz-2025.xlsx
 ```
 
 ---
 
 ## ERiC SDK Setup (macOS)
 
-⚠️ **Bekanntes Problem:** ERiC SDK auf macOS hat Schwierigkeiten mit Code-Signing der Plugin-Bibliotheken. Die XBRL-Generierung funktioniert einwandfrei, aber die direkte Übermittlung via ERiC kann blockiert werden.
+⚠️ **Bekanntes Problem:** ERiC SDK auf macOS hat Schwierigkeiten mit Code-Signing der Plugin-Bibliotheken. Die XBRL-Generierung ist davon nicht betroffen, aber die Übermittlung via ERiC kann blockiert werden (Schritt 4 beachten).
 
-**Alternative:** Nutze `--output` zum Generieren der XML-Dateien und übermittle diese manuell über das ELSTER-Portal.
+Einen Ersatz für ERiC gibt es nicht: Das ELSTER-Portal bietet keinen Upload für E-Bilanz-Dateien. Eine mit `--output` erzeugte Datei kann aber auf einem anderen Rechner mit funktionierendem ERiC-SDK per `--xbrl` gesendet werden.
 
-### Installation (für Experimente)
+### Installation
 
 1. **Download:**
    https://www.elster.de/elsterweb/entwickler
@@ -273,31 +288,9 @@ ebilanz-submit [OPTIONEN] <bilanz.xlsx>
 
 ## Validierungsregeln
 
-Das Tool prüft automatisch:
+21 Regeln prüfen die Eingaben vor der XBRL-Generierung: Stammdaten, Mindestkapital je Rechtsform, Gesellschafter, alle Zwischensummen, Anlagenspiegel, Kapitalentwicklung und steuerlich unzulässige Posten. Fehler brechen ab, Warnungen nicht. Die vollständige Liste steht in [`docs/MANUAL.md`](docs/MANUAL.md#validierungsregeln).
 
-| # | Regel | Typ | Bedingung |
-|---|-------|-----|-----------|
-| 1 | Bilanz ausgeglichen | ERROR | \|Aktiva - Passiva\| < 0,01 € |
-| 2 | Jahresüberschuss konsistent | ERROR | \|Bilanz.JÜ - GuV.JÜ\| < 0,01 € |
-| 3 | Rechtsform & Mindestkapital | ERROR / WARNING | `GmbH` ≥ 25.000 €, `UG (haftungsbeschränkt)` ≥ 1 € |
-| 4 | Steuernummer Format | ERROR | Pattern: `XX/XXX/XXXXX` |
-| 5 | BuFa-Nummer | ERROR | 4-stellig numerisch |
-| 6 | Bundeseinh. Steuernummer | ERROR | 13-stellig numerisch |
-| 7 | Handelsregister | ERROR | Pattern: `HRB XXXXX` |
-| 8 | Pflichtfelder | ERROR | Alle Stammdaten vorhanden |
-| 9 | Erstjahr-Konsistenz | WARNING | Vorjahr = 0 wenn Erstjahr |
-| 10 | Ergebnisverwendung | ERROR | Ausschüttung > 0 wenn nicht Thesaurierung |
-| 11 | Wirtschaftsjahr | WARNING | Dauer ≤ 18 Monate |
-| 12 | Bilanzstichtag | ERROR | = Wirtschaftsjahr-Ende |
-
-**Regel 3 im Detail** (Rechtsform aus Stammdaten B6):
-
-- `rechtsform` — ERROR, wenn B6 leer oder unbekannt ist (erlaubt: `GmbH`, `UG (haftungsbeschränkt)`). Dann greift keine Kapitalprüfung.
-- `gmbh_kapital` — ERROR, wenn GmbH und gezeichnetes Kapital < 25.000 € (§ 5 Abs. 1 GmbHG).
-- `ug_kapital` — ERROR, wenn UG und gezeichnetes Kapital < 1 € (§ 5a Abs. 1 GmbHG); WARNING ab 25.000 €, weil dann die Sonderregeln des § 5a GmbHG entfallen.
-- `ug_ruecklage` — WARNING, wenn bei einer UG die geplante Ausschüttung mehr als 75 % des Jahresüberschusses beträgt (gesetzliche Rücklage nach § 5a Abs. 3 GmbHG). Reiner Hinweis, keine Blockade.
-
-Die UG-Unterstützung ist durch die Testsuite und lokal erzeugte XBRL-Dateien abgedeckt; eine ERiC-Testübermittlung für eine UG steht noch aus.
+Die erzeugten XBRL-Dateien sind mit der Testsuite und mit Arelle gegen die amtliche Taxonomie 6.8 geprüft (Schema, Dimensionen, Summen). Eine ERiC-Testübermittlung von Version 1.2 und für eine UG steht noch aus — vor dem Echtversand immer zuerst mit `--test` senden.
 
 ---
 
@@ -307,18 +300,22 @@ Die UG-Unterstützung ist durch die Testsuite und lokal erzeugte XBRL-Dateien ab
 ebilanz/
 ├── CMakeLists.txt              # Build-Konfiguration
 ├── README.md                   # Diese Datei
+├── TEMPLATE_GUIDE.md           # Beschreibung der Excel-Vorlage
 ├── CLAUDE.md                   # Entwickler-Anweisungen
+├── lastenheft.md               # Ursprüngliche Anforderung
 ├── config/
 │   ├── taxonomie-6.8.json      # HGB Taxonomie 6.8 Mapping
 │   └── bufa-verzeichnis.json   # Bundesland → BuFa Mapping
 ├── templates/
 │   └── ebilanz-template.xlsx   # Excel-Vorlage für Nutzer
 ├── scripts/
-│   └── add_rechtsform_dropdown.py  # Rechtsform-Dropdown in die Vorlage schreiben
+│   ├── add_dropdowns.py        # Auswahllisten in die Vorlage schreiben
+│   └── xbrl_to_xlsx.py         # XBRL zur Kontrolle als Excel ausgeben
 ├── external/
 │   └── eric-sdk/               # ERiC SDK (optional, nicht im Repo)
 ├── src/
 │   ├── main.cpp                # CLI Entry Point
+│   ├── positionen.h            # Zeilen und Summen von Bilanz und GuV
 │   ├── excel_parser.*          # Excel-Parsing (xlnt)
 │   ├── validator.*             # Datenvalidierung
 │   ├── xbrl_generator.*        # XBRL-Generierung (HGB 6.8)
@@ -330,7 +327,7 @@ ebilanz/
 │   ├── test_*.cpp              # Unit & Integration Tests
 │   └── testdata/               # Test-Excel-Dateien
 └── docs/
-    └── lastenheft-*.md         # Vollständige Spezifikation
+    └── MANUAL.md               # Benutzerhandbuch
 ```
 
 ---
@@ -342,15 +339,9 @@ cd build
 ctest --output-on-failure
 ```
 
-**Test-Abdeckung:** 55 Test-Cases, 272 Assertions
-- ✅ Excel-Parsing inkl. Rechtsform aus B6
-- ✅ Validierung (12 Regeln, inkl. GmbH-/UG-Mindestkapital und § 5a Abs. 3 GmbHG)
-- ✅ Steuernummer-Konvertierung (3 Bundesländer)
-- ✅ XBRL-Generierung inkl. `legalStatus` je Rechtsform
-- ✅ ElsterBasis-Wrapper
-- ✅ ERiC-Integration
+Die Tests decken Excel-Parsing, alle Prüfregeln, Steuernummern aller Bundesländer, die XBRL-Generierung (jede Summe wird nachgerechnet) und den Weg von der Excel- zur XBRL-Datei ab. Die ERiC-Tests laufen nur, wenn das SDK vorhanden ist.
 
-Wird `templates/ebilanz-template.xlsx` über `create_test_data` neu erzeugt, fehlt danach das Rechtsform-Dropdown (xlnt schreibt keine Data Validations). Danach einmal `python scripts/add_rechtsform_dropdown.py` ausführen.
+`create_test_data` erzeugt die Vorlage und die Beispieldateien neu (aus dem Projektverzeichnis starten). Danach `python scripts/add_dropdowns.py` ausführen, weil xlnt keine Auswahllisten schreiben kann.
 
 ---
 
@@ -361,7 +352,7 @@ Wird `templates/ebilanz-template.xlsx` über `create_test_data` neu erzeugt, feh
 
 ### "ERiC Initialisierung fehlgeschlagen: 610001083"
 → macOS blockiert ERiC-Plugins aufgrund von Code-Signing-Problemen
-→ **Workaround:** Nutze `--output` und übermittle XML manuell
+→ Bibliotheken und Plugins signieren (ERiC SDK Setup, Schritt 4) oder die mit `--output` erzeugte `-elster.xml` auf einem anderen Rechner per `--xbrl` senden
 
 ### "Bilanz nicht ausgeglichen"
 → Prüfe Excel: Summe Aktiva muss exakt Summe Passiva entsprechen
@@ -380,8 +371,8 @@ Wird `templates/ebilanz-template.xlsx` über `create_test_data` neu erzeugt, feh
 Contributions are very welcome — this tool exists to save small companies money, and every improvement compounds across everyone who uses it. Good places to start:
 
 - **Broaden the scope:** further legal forms (AG, Personengesellschaften), or balance-sheet positions not yet mapped.
-- **Annual taxonomy updates:** the HGB taxonomy changes most years; the mapping is data, not code — see `config/taxonomie-6.8.json`.
-- **Cross-platform:** Windows/Linux build and packaging (the core is portable C++17; only password entry and the ERiC setup are platform-specific).
+- **Annual taxonomy updates:** the HGB taxonomy changes most years; most of the mapping is data, not code — see `config/taxonomie-6.8.json` and "Taxonomie-Version aktualisieren" in [`CLAUDE.md`](CLAUDE.md). Versions 6.9 and later are still missing.
+- **Cross-platform:** packaging, and ERiC submission on Linux (`CMakeLists.txt` links the SDK on macOS and Windows only).
 - **Tests** for new validation rules or taxonomy positions.
 
 Please open an issue to discuss anything non-trivial first, and run `ctest` before opening a PR. Codebase conventions and architecture live in [`CLAUDE.md`](CLAUDE.md).
@@ -417,7 +408,7 @@ Entwickelt für Solo-Unternehmer mit GmbH oder UG (haftungsbeschränkt), die die
 ## Kontakt & Support
 
 - **Issues:** GitHub Issues
-- **Fragen:** Siehe `docs/lastenheft-*.md` für Details
+- **Fragen:** Siehe [`docs/MANUAL.md`](docs/MANUAL.md)
 - **ELSTER Support:** https://www.elster.de/elsterweb/entwickler
 
 ---
