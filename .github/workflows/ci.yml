@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpugixml-dev libcli11-dev libspdlog-dev nlohmann-json3-dev catch2
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install pugixml cli11 spdlog nlohmann-json catch2
+
+      - name: Dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install pugixml cli11 spdlog nlohmann-json catch2 --triplet x64-windows
+          echo "CMAKE_TOOLCHAIN_FILE=${VCPKG_INSTALLATION_ROOT//\\//}/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+
+      # Default options on purpose: this is the documented quick start without the ERiC SDK
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel
+
+      - name: Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Command line, template and helper scripts
+        run: |
+          bin=build; [ -d build/Release ] && bin=build/Release
+          "$bin/create_test_data"
+          python3 scripts/add_dropdowns.py
+          mkdir "$RUNNER_TEMP/Büro"
+          cp tests/testdata/*.xlsx "$RUNNER_TEMP/Büro/"
+          root="$PWD"; cd "$RUNNER_TEMP"  # config must be found from any directory
+          for name in test-bilanz test-bilanz-erstjahr test-bilanz-ug; do
+            "$root/$bin/ebilanz-submit" --output "out/$name" "Büro/$name.xlsx"
+            test -s "out/$name/ebilanz-2025.xbrl"
+          done
+          rc=0; "$root/$bin/ebilanz-submit" --quiet --validate "Büro/test-bilanz-invalid.xlsx" || rc=$?
+          test "$rc" -eq 3
