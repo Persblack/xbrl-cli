@@ -58,6 +58,7 @@ TEST_CASE("ERiCConnector: Validierung mit ElsterBasis", "[eric][integration]") {
         // Wrap in ElsterBasis envelope (what ERiC actually expects)
         ElsterConfig config;
         config.herstellerID = "12345";
+        config.bundesland = "NW";
         ElsterWrapper wrapper(config);
 
         Stammdaten stamm;

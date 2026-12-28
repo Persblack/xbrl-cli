@@ -1,5 +1,7 @@
 # Lastenheft: E-Bilanz CLI-Tool mit Excel-Input
 
+> Ursprüngliche Anforderung. Den aktuellen Stand beschreiben `TEMPLATE_GUIDE.md` (Vorlage), `docs/MANUAL.md` (Bedienung, Prüfregeln) und `CLAUDE.md` (Architektur); bei Abweichungen gelten diese.
+
 ## 1. Projektübersicht
 
 **Projektname:** E-Bilanz Excel Submitter  

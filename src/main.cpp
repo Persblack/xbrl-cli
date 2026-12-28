@@ -3,6 +3,7 @@
 #include "excel_parser.h"
 #include "logger.h"
 #include "models.h"
+#include "steuernummer.h"
 #include "taxonomie_config.h"
 #include "utils.h"
 #include "validator.h"
@@ -18,13 +19,15 @@
 #include <iostream>
 #include <string>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 
 namespace fs = std::filesystem;
 
-static constexpr const char* VERSION = "1.1.0";
+static constexpr const char* VERSION = "1.2.0";
 
 // ── Console output helpers ──────────────────────────────────────────────────
 
@@ -116,10 +119,30 @@ void saveTransferHistory(const TransferHistoryEntry& entry) {
     }
 }
 
+// Default location of a config file: working directory first, then the source tree of this build
+std::string configPath(const std::string& name) {
+    const fs::path lokal = fs::path("config") / name;
+    return fs::exists(lokal) ? lokal.string() : (fs::path(EBILANZ_CONFIG_DIR) / name).string();
+}
+
+bool writeFile(const fs::path& path, const std::string& content) {
+    std::ofstream out(path, std::ios::binary);
+    out << content;
+    out.close();
+    if (!out) {
+        std::cerr << "FEHLER: konnte " << path.string() << " nicht schreiben\n";
+        return false;
+    }
+    return true;
+}
+
 // ── Main Pipeline ───────────────────────────────────────────────────────────
 
 int main(int argc, char* argv[]) {
-#ifndef _WIN32
+#ifdef _WIN32
+    // The messages are UTF-8; the console defaults to an OEM code page
+    SetConsoleOutputCP(CP_UTF8);
+#else
     // SECURITY: every file we create (XBRL, logs, history) is owner-only
     umask(077);
 #endif
@@ -155,7 +178,7 @@ int main(int argc, char* argv[]) {
 
     // Direct XBRL submit
     std::string xbrlFile;
-    app.add_option("-x,--xbrl", xbrlFile, "XBRL-Datei direkt senden (überspringt Excel-Parsing)")
+    app.add_option("-x,--xbrl", xbrlFile, "Gespeicherte ELSTER-Datei (*-elster.xml) direkt senden (überspringt Excel-Parsing)")
         ->check(CLI::ExistingFile);
 
     // HerstellerID
@@ -172,8 +195,8 @@ int main(int argc, char* argv[]) {
     app.add_option("--log", logFile, "Log-Datei (Standard: ./ebilanz.log)");
 
     // Config paths
-    std::string taxonomieConfig = "config/taxonomie-6.8.json";
-    std::string bufaConfig = "config/bufa-verzeichnis.json";
+    std::string taxonomieConfig = configPath("taxonomie-6.8.json");
+    std::string bufaConfig = configPath("bufa-verzeichnis.json");
     app.add_option("--taxonomie", taxonomieConfig, "Taxonomie-Config-Datei")->capture_default_str();
     app.add_option("--bufa", bufaConfig, "BuFa-Verzeichnis-Datei")->capture_default_str();
 
@@ -213,7 +236,7 @@ int main(int argc, char* argv[]) {
     bool directXbrl = !xbrlFile.empty();
     bool outputOnly = !outputDir.empty() && certFile.empty() && !validateOnly;
     bool needSubmit = !validateOnly && !outputOnly;
-    int totalSteps = directXbrl ? 2 : (validateOnly ? 2 : (outputOnly ? 3 : 5));
+    int totalSteps = validateOnly ? 2 : ((directXbrl || outputOnly) ? 3 : 5);
 
     // Validate that required args are provided
     if (!directXbrl && excelFile.empty()) {
@@ -319,50 +342,46 @@ int main(int argc, char* argv[]) {
             }
             if (!quiet) printOk();
 
-            // Save XBRL if output dir specified
+            const std::string year = extractYear(stamm.wirtschaftsjahrBis);
             if (!outputDir.empty()) {
                 fs::create_directories(outputDir);
-                std::string year = extractYear(stamm.wirtschaftsjahrBis);
-                fs::path outPath = fs::path(outputDir) / ("ebilanz-" + year + ".xbrl");
-                std::ofstream out(outPath);
-                out << xbrlContent;
-                out.close();
-                if (!out) {
-                    std::cerr << "FEHLER: konnte " << outPath.string() << " nicht schreiben\n";
+                const fs::path outPath = fs::path(outputDir) / ("ebilanz-" + year + ".xbrl");
+                if (!writeFile(outPath, xbrlContent)) {
                     return static_cast<int>(ErrorCode::XBRL_GENERATION_FAILED);
                 }
                 spdlog::info("XBRL gespeichert: {}", outPath.string());
                 if (!quiet) {
                     std::cout << "XBRL gespeichert: " << outPath.string() << "\n";
                 }
+            }
 
-                // Also generate wrapped ElsterBasis XML
-                try {
-                    ElsterConfig elsterConfig;
-                    if (!herstellerID.empty()) {
-                        elsterConfig.herstellerID = herstellerID;
-                    } else if (!stamm.herstellerID.empty()) {
-                        elsterConfig.herstellerID = stamm.herstellerID;
-                    }
-                    elsterConfig.datenLieferant = stamm.datenLieferant.empty() ? stamm.firmenname : stamm.datenLieferant;
+            // ── Wrap XBRL in the ElsterBasis envelope ──
+            ElsterConfig elsterConfig;
+            elsterConfig.herstellerID = herstellerID.empty() ? stamm.herstellerID : herstellerID;
+            elsterConfig.bundesland = bundeslandCode(stamm.finanzamtsNummer, bufaVerz);
+            elsterConfig.datenLieferant = stamm.datenLieferant.empty() ? stamm.firmenname : stamm.datenLieferant;
 
-                    ElsterWrapper wrapper(elsterConfig);
-                    std::string wrappedXml = wrapper.wrap(xbrlContent, stamm, testMode);
-
-                    fs::path wrappedPath = fs::path(outputDir) / ("ebilanz-" + year + "-elster.xml");
-                    std::ofstream wrappedOut(wrappedPath);
-                    wrappedOut << wrappedXml;
-                    wrappedOut.close();
-                    if (!wrappedOut) {
-                        std::cerr << "FEHLER: konnte " << wrappedPath.string() << " nicht schreiben\n";
+            if (elsterConfig.herstellerID.empty()) {
+                if (!outputOnly) {
+                    std::cerr << "FEHLER: Für den Versand wird eine ELSTER-HerstellerID benötigt "
+                                 "(--hersteller-id oder Stammdaten B24).\n";
+                    return static_cast<int>(ErrorCode::VALIDATION_FAILED);
+                }
+                if (!quiet) {
+                    std::cout << "Hinweis: Ohne HerstellerID entsteht keine ELSTER-Datei (ebilanz-" << year
+                              << "-elster.xml).\n";
+                }
+            } else {
+                xbrlContent = ElsterWrapper(elsterConfig).wrap(xbrlContent, stamm, testMode);
+                if (!outputDir.empty()) {
+                    const fs::path wrappedPath = fs::path(outputDir) / ("ebilanz-" + year + "-elster.xml");
+                    if (!writeFile(wrappedPath, xbrlContent)) {
                         return static_cast<int>(ErrorCode::XBRL_GENERATION_FAILED);
                     }
                     spdlog::info("ElsterBasis XML gespeichert: {}", wrappedPath.string());
                     if (!quiet) {
                         std::cout << "ElsterBasis XML gespeichert: " << wrappedPath.string() << "\n";
                     }
-                } catch (const std::exception& ex) {
-                    spdlog::warn("Warnung: ElsterBasis-Wrapping fehlgeschlagen: {}", ex.what());
                 }
             }
 
@@ -372,38 +391,6 @@ int main(int argc, char* argv[]) {
                     std::cout << "\nXBRL-Datei erfolgreich generiert.\n";
                 }
                 return static_cast<int>(ErrorCode::SUCCESS);
-            }
-
-            // ── Wrap XBRL in ElsterBasis envelope for ERiC submission ──
-            if (!validateOnly && !outputOnly) {
-                ElsterConfig elsterConfig;
-                // Priority: CLI flag > Excel field (B24); no built-in default — required
-                if (!herstellerID.empty()) {
-                    elsterConfig.herstellerID = herstellerID;
-                } else if (!stamm.herstellerID.empty()) {
-                    elsterConfig.herstellerID = stamm.herstellerID;
-                }
-                elsterConfig.datenLieferant = stamm.datenLieferant.empty() ? stamm.firmenname : stamm.datenLieferant;
-
-                ElsterWrapper wrapper(elsterConfig);
-                xbrlContent = wrapper.wrap(xbrlContent, stamm, testMode);
-
-                // Save wrapped XML if output dir specified
-                if (!outputDir.empty()) {
-                    std::string year = extractYear(stamm.wirtschaftsjahrBis);
-                    fs::path wrappedPath = fs::path(outputDir) / ("ebilanz-" + year + "-elster.xml");
-                    std::ofstream wrappedOut(wrappedPath);
-                    wrappedOut << xbrlContent;
-                    wrappedOut.close();
-                    if (!wrappedOut) {
-                        std::cerr << "FEHLER: konnte " << wrappedPath.string() << " nicht schreiben\n";
-                        return static_cast<int>(ErrorCode::XBRL_GENERATION_FAILED);
-                    }
-                    spdlog::info("ElsterBasis XML gespeichert: {}", wrappedPath.string());
-                    if (!quiet) {
-                        std::cout << "ElsterBasis XML gespeichert: " << wrappedPath.string() << "\n";
-                    }
-                }
             }
         }
 
@@ -419,13 +406,11 @@ int main(int argc, char* argv[]) {
             spdlog::warn("ERiC-SDK nicht verfügbar — Validierung und Versand übersprungen");
 
             if (!quiet) {
-                std::cout << "\nHinweis: ERiC-SDK nicht installiert. XBRL-Datei wurde generiert.\n";
-                std::cout << "Installieren Sie das ERiC-SDK für den Versand ans Finanzamt.\n";
+                std::cout << "\nHinweis: Ohne ERiC-SDK ist kein Versand möglich, es wurde nichts übermittelt.\n";
+                std::cout << "Installieren Sie das ERiC-SDK und bauen Sie das Programm neu.\n";
             }
-            // Reaching this point means an ERiC step was requested (direct-XBRL mode always
-            // needs ERiC; a cert or a non-validate run means submit). Skipping it is a failure.
-            bool ericRequested = directXbrl || !certFile.empty() || !validateOnly;
-            return static_cast<int>(ericRequested ? ErrorCode::ERIC_INIT_FAILED : ErrorCode::SUCCESS);
+            // Excel runs that need no ERiC returned earlier, so a requested step was skipped
+            return static_cast<int>(ErrorCode::ERIC_INIT_FAILED);
         }
 
         // Load certificate
@@ -486,9 +471,15 @@ int main(int argc, char* argv[]) {
         }
         if (!quiet) printOk();
 
-        // Print success info
+        // The ticket is the only proof of the submission: print and log it before anything
+        // else can fail, also with --quiet
+        spdlog::info("Übermittlung erfolgreich. Ticket: {}", submitResult.transferTicket);
+        std::cout << "Transfer-Ticket: " << submitResult.transferTicket << "\n";
+        if (submitResult.transferTicket.empty()) {
+            std::cerr << "WARNUNG: ERiC hat kein Transfer-Ticket geliefert. Bitte den Eingang im ELSTER-Portal "
+                         "prüfen, bevor Sie erneut senden.\n";
+        }
         if (!quiet) {
-            std::cout << "\nTransfer-Ticket: " << submitResult.transferTicket << "\n";
             std::cout << "Status: Erfolgreich übermittelt" << (testMode ? " (Vorproduktion)" : "") << "\n";
             std::cout << "Datum: " << currentTimestamp() << "\n";
         }
@@ -503,9 +494,12 @@ int main(int argc, char* argv[]) {
         if (!outputDir.empty()) {
             histEntry.xbrlFile = (fs::path(outputDir) / ("ebilanz-" + histEntry.wirtschaftsjahr + ".xbrl")).string();
         }
-        saveTransferHistory(histEntry);
-
-        spdlog::info("Übermittlung erfolgreich. Ticket: {}", submitResult.transferTicket);
+        try {
+            saveTransferHistory(histEntry);
+        } catch (const std::exception& ex) {
+            // The submission went through; an error code here would invite a second one
+            spdlog::warn("Transfer-Historie nicht gespeichert: {}", ex.what());
+        }
 
     } catch (const std::exception& ex) {
         spdlog::error("Unerwarteter Fehler: {}", ex.what());

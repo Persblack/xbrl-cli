@@ -17,6 +17,9 @@ ElsterWrapper::ElsterWrapper(const ElsterConfig& config)
     if (config_.herstellerID.empty()) {
         throw std::runtime_error("HerstellerID darf nicht leer sein");
     }
+    if (config_.bundesland.empty()) {
+        throw std::runtime_error("Kein Bundesland zur Finanzamtsnummer gefunden");
+    }
 }
 
 std::string ElsterWrapper::generateNutzdatenTicket() const {
@@ -32,37 +35,6 @@ std::string ElsterWrapper::generateNutzdatenTicket() const {
     std::ostringstream oss;
     oss << timestamp << "-" << dis(gen);
     return oss.str();
-}
-
-std::string ElsterWrapper::getBundeslandCode(const std::string& bufaNummer) const {
-    // Map BuFa prefix to Bundesland code
-    // This is a simplified mapping - should ideally load from bufa-verzeichnis.json
-    if (bufaNummer.empty() || bufaNummer.length() < 2) {
-        return "XX";  // Fallback
-    }
-
-    std::string prefix = bufaNummer.substr(0, 2);
-
-    // Mapping based on BuFa prefixes
-    if (prefix == "28") return "BW";  // Baden-Württemberg
-    if (prefix == "91" || prefix == "92") return "BY";  // Bayern
-    if (prefix == "11") return "BE";  // Berlin
-    if (prefix == "30") return "BB";  // Brandenburg
-    if (prefix == "24") return "HB";  // Bremen
-    if (prefix == "22") return "HH";  // Hamburg
-    if (prefix == "26") return "HE";  // Hessen
-    if (prefix == "40") return "MV";  // Mecklenburg-Vorpommern
-    if (prefix == "23") return "NI";  // Niedersachsen
-    if (prefix == "51" || prefix == "52" || prefix == "53") return "NW";  // NRW
-    if (prefix == "27") return "RP";  // Rheinland-Pfalz
-    if (prefix == "10") return "SL";  // Saarland
-    if (prefix == "32") return "SN";  // Sachsen
-    if (prefix == "31") return "ST";  // Sachsen-Anhalt
-    if (prefix == "21") return "SH";  // Schleswig-Holstein
-    if (prefix == "41") return "TH";  // Thüringen
-
-    spdlog::warn("Unbekannte BuFa-Nummer: {} - verwende Fallback 'XX'", bufaNummer);
-    return "XX";
 }
 
 std::string ElsterWrapper::wrap(const std::string& xbrlContent,
@@ -98,8 +70,7 @@ std::string ElsterWrapper::wrap(const std::string& xbrlContent,
     // Empfaenger (Bundesland)
     auto empfaenger = transferHeader.append_child("Empfaenger");
     empfaenger.append_attribute("id") = "L";
-    std::string bundeslandCode = getBundeslandCode(stamm.finanzamtsNummer);
-    empfaenger.append_child("Ziel").text() = bundeslandCode.c_str();
+    empfaenger.append_child("Ziel").text() = config_.bundesland.c_str();
 
     transferHeader.append_child("HerstellerID").text() = config_.herstellerID.c_str();
 

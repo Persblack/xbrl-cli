@@ -25,9 +25,6 @@ public:
     // Submit XBRL to Finanzamt
     SubmitResult submit(const std::string& xbrlContent, bool testMode = false);
 
-    // Submit existing XBRL file
-    SubmitResult submitXbrlFile(const std::string& xbrlFilePath, bool testMode = false);
-
 private:
 #ifdef WITH_ERIC
     uint32_t certHandle_ = 0;  // EricZertifikatHandle

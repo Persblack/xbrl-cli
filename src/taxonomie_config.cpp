@@ -58,15 +58,12 @@ TaxonomieConfig loadTaxonomieConfig(const std::string& jsonPath) {
         }
     }
 
-    // Load stammdaten mapping (skip _comment keys)
-    if (j.contains("stammdatenMapping")) {
-        auto& sm = j["stammdatenMapping"];
-        for (auto& [key, value] : sm.items()) {
-            if (key.substr(0, 8) == "_comment") {
-                continue;
-            }
-            config.stammdatenMapping[key] = value.get<std::string>();
+    // Load sums (skip _comment keys); without them no total could be computed
+    for (auto& [parent, children] : j.at("summen").items()) {
+        if (parent.substr(0, 8) == "_comment") {
+            continue;
         }
+        config.summen[parent] = children.get<std::map<std::string, int>>();
     }
 
     spdlog::debug("Taxonomie-Config v{} geladen: {} Mappings, {} Auffangpositionen, {} Mussfelder",

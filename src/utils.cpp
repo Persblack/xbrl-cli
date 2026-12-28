@@ -69,33 +69,48 @@ std::string readPassword() {
     return password;
 }
 
+namespace {
+
+int daysInMonth(int year, int month) {
+    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return (month == 2 && leap) ? 29 : days[month - 1];
+}
+
+std::string toIso(int year, int month, int day) {
+    std::ostringstream oss;
+    oss << std::setfill('0') << std::setw(4) << year << "-" << std::setw(2) << month << "-"
+        << std::setw(2) << day;
+    return oss.str();
+}
+
+}  // anonymous namespace
+
 std::string parseDate(const std::string& germanDate) {
-    // Expected input: "DD.MM.YYYY" or "D.M.YYYY"
-    // Output: "YYYY-MM-DD"
     if (germanDate.empty()) {
         return "";
     }
 
-    int day = 0, month = 0, year = 0;
-    char dot1 = 0, dot2 = 0;
-
-    std::istringstream iss(germanDate);
-    iss >> day >> dot1 >> month >> dot2 >> year;
-
-    if (dot1 != '.' || dot2 != '.' || year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
-        // Maybe it's already ISO format — digits only, no "abcd-ef-gh" passthrough
-        static const std::regex isoDate(R"(^\d{4}-\d{2}-\d{2}$)");
-        if (std::regex_match(germanDate, isoDate)) {
-            return germanDate;
-        }
-        throw std::runtime_error("Ungültiges Datumsformat: " + germanDate + " (erwartet: TT.MM.JJJJ)");
+    static const std::regex german(R"(\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\s*)");
+    static const std::regex iso(R"((\d{4})-(\d{2})-(\d{2}))");
+    std::smatch m;
+    int year = 0, month = 0, day = 0;
+    if (std::regex_match(germanDate, m, german)) {
+        day = std::stoi(m[1]);
+        month = std::stoi(m[2]);
+        year = std::stoi(m[3]);
+    } else if (std::regex_match(germanDate, m, iso)) {
+        year = std::stoi(m[1]);
+        month = std::stoi(m[2]);
+        day = std::stoi(m[3]);
+    } else {
+        throw std::runtime_error("Ungültiges Datumsformat: '" + germanDate + "' (erwartet: TT.MM.JJJJ)");
     }
 
-    std::ostringstream oss;
-    oss << std::setfill('0') << std::setw(4) << year << "-"
-        << std::setw(2) << month << "-"
-        << std::setw(2) << day;
-    return oss.str();
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
+        throw std::runtime_error("Dieses Datum gibt es nicht: '" + germanDate + "'");
+    }
+    return toIso(year, month, day);
 }
 
 std::string formatCurrency(double value) {
@@ -135,18 +150,38 @@ std::string formatCurrency(double value) {
     return formatted + "," + decPart;
 }
 
-int monthsBetween(const std::string& dateFrom, const std::string& dateTo) {
-    // Both dates in ISO format: YYYY-MM-DD
-    if (dateFrom.size() < 7 || dateTo.size() < 7) {
-        return 0;
+std::string plusYears(const std::string& isoDate, int years) {
+    int year = std::stoi(isoDate.substr(0, 4)) + years;
+    int month = std::stoi(isoDate.substr(5, 2));
+    int day = std::stoi(isoDate.substr(8, 2));
+    if (day > daysInMonth(year, month)) {
+        return toIso(year, 3, 1);  // only 29 February can overflow
     }
+    return toIso(year, month, day);
+}
 
-    int yearFrom = std::stoi(dateFrom.substr(0, 4));
-    int monthFrom = std::stoi(dateFrom.substr(5, 2));
-    int yearTo = std::stoi(dateTo.substr(0, 4));
-    int monthTo = std::stoi(dateTo.substr(5, 2));
+std::string previousDay(const std::string& isoDate) {
+    int year = std::stoi(isoDate.substr(0, 4));
+    int month = std::stoi(isoDate.substr(5, 2));
+    int day = std::stoi(isoDate.substr(8, 2)) - 1;
+    if (day == 0) {
+        if (--month == 0) {
+            month = 12;
+            --year;
+        }
+        day = daysInMonth(year, month);
+    }
+    return toIso(year, month, day);
+}
 
-    return (yearTo - yearFrom) * 12 + (monthTo - monthFrom);
+bool splitHandelsregisterNr(const std::string& nr, std::string& prefix, std::string& number) {
+    // Some courts append a location suffix, e.g. "HRB 12345 B" (Berlin) or "HRB 1234 HL"
+    static const std::regex pattern(R"((HRB)\s*(\d+(?:\s*[A-Z]{1,2})?))");
+    std::smatch match;
+    if (!std::regex_match(nr, match, pattern)) return false;
+    prefix = match[1].str();
+    number = match[2].str();
+    return true;
 }
 
 std::string readFileContent(const std::string& path) {

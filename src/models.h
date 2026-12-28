@@ -12,21 +12,27 @@ enum class ErrorCode {
     EXCEL_PARSE_ERROR = 2,
     VALIDATION_FAILED = 3,
     XBRL_GENERATION_FAILED = 4,
-    XBRL_FILE_NOT_FOUND = 5,
     CONFIG_LOAD_FAILED = 6,
     ERIC_INIT_FAILED = 10,
     ERIC_CERT_LOAD_FAILED = 11,
     ERIC_VALIDATION_FAILED = 12,
     ERIC_SUBMIT_FAILED = 13,
-    ERIC_TIMEOUT = 14,
-    STEUERNUMMER_CONVERT_FAILED = 20,
     UNKNOWN_ERROR = 99
+};
+
+// ── Gesellschafter ───────────────────────────────────────────────────────────
+
+struct Gesellschafter {
+    std::string name;                  // Nachname oder Firma
+    std::string vorname;               // leer bei Gesellschaften
+    std::string art;                   // Taxonomie-Code: "NPP" | "NPB" | "KOER" | "PG"
+    double nennbetrag = 0.0;           // Nennbetrag der Geschäftsanteile in EUR
 };
 
 // ── Stammdaten ───────────────────────────────────────────────────────────────
 
 struct Stammdaten {
-    std::string steuernummer;          // Vereinfacht: XX/XXX/XXXXX
+    std::string steuernummer;          // Vereinfacht, Landesformat (z.B. XX/XXX/XXXXX)
     std::string steuernummerBund;      // Bundeseinheitlich: 13-stellig
     std::string finanzamtsNummer;      // BuFa-Nr: 4-stellig
     std::string firmenname;
@@ -50,6 +56,11 @@ struct Stammdaten {
     double ausschuettungsbetrag = 0.0;
     std::string herstellerID;          // ELSTER HerstellerID (required for submission)
     std::string datenLieferant;        // Optional: override for DatenLieferant field
+    std::string geschaeftszweck;
+    std::string groessenklasse;        // "kleinst" | "klein"
+    double gezahlteAusschuettungen = 0.0; // Im Wirtschaftsjahr tatsächlich ausgezahlt
+    std::string vorjahrVon;            // ISO, nur bei Vorjahr als Rumpfwirtschaftsjahr
+    std::vector<Gesellschafter> gesellschafter;
 };
 
 // ── BilanzData ───────────────────────────────────────────────────────────────
@@ -59,16 +70,16 @@ struct BilanzData {
     std::map<std::string, double> positionen;
     // positionId -> Vorjahres-Betrag
     std::map<std::string, double> vorjahrPositionen;
+    // Anlagevermögen: positionId -> Bewegung des Jahres (Buchwerte, Spalten E bis G)
+    std::map<std::string, double> zugaenge;
+    std::map<std::string, double> abgaenge;
+    std::map<std::string, double> abschreibungen;
 
     // Summary fields (computed from Excel formulas / sum cells)
     double summeAktiva = 0.0;
     double summePassiva = 0.0;
     double gezeichnetesKapital = 0.0;
     double jahresueberschuss = 0.0;
-
-    // Vorjahr summaries
-    double vorjahr_summeAktiva = 0.0;
-    double vorjahr_summePassiva = 0.0;
 };
 
 // ── GuVData ──────────────────────────────────────────────────────────────────

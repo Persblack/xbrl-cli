@@ -365,10 +365,3 @@ SubmitResult ERiCConnector::submit(const std::string& xbrlContent, bool testMode
 
     return result;
 }
-
-SubmitResult ERiCConnector::submitXbrlFile(const std::string& xbrlFilePath, bool testMode) {
-    spdlog::debug("Lade XBRL-Datei: {}", xbrlFilePath);
-
-    std::string content = readFileContent(xbrlFilePath);
-    return submit(content, testMode);
-}

@@ -27,11 +27,11 @@ struct TaxonomieConfig {
     // groupName -> AuffangPosition
     std::map<std::string, AuffangPosition> auffangpositionen;
 
+    // Sum tag -> child tags with sign (official calculation linkbase)
+    std::map<std::string, std::map<std::string, int>> summen;
+
     // List of mandatory XBRL fields
     std::vector<std::string> mussfelder;
-
-    // Stammdaten field -> XBRL tag
-    std::map<std::string, std::string> stammdatenMapping;
 };
 
 // Load taxonomie configuration from JSON file

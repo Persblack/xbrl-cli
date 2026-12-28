@@ -7,6 +7,7 @@
 TEST_CASE("ElsterWrapper: Basic wrapper structure", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
 
     Stammdaten stamm;
     stamm.finanzamtsNummer = "9181";
@@ -89,6 +90,7 @@ TEST_CASE("ElsterWrapper: Basic wrapper structure", "[elster]") {
 TEST_CASE("ElsterWrapper: Testmerker handling", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
 
     Stammdaten stamm;
     stamm.finanzamtsNummer = "2801";
@@ -122,63 +124,10 @@ TEST_CASE("ElsterWrapper: Testmerker handling", "[elster]") {
     }
 }
 
-TEST_CASE("ElsterWrapper: Bundesland mapping", "[elster]") {
-    ElsterConfig config;
-    config.herstellerID = "12345";
-
-    Stammdaten stamm;
-    stamm.firmenname = "Test GmbH";
-    stamm.bilanzstichtag = "2024-12-31";
-
-    std::string xbrlContent = R"(<?xml version="1.0" encoding="UTF-8"?>
-<xbrl xmlns="http://www.xbrl.org/2003/instance"></xbrl>)";
-
-    ElsterWrapper wrapper(config);
-
-    SECTION("Bayern (91xx)") {
-        stamm.finanzamtsNummer = "9181";
-        std::string wrappedXml = wrapper.wrap(xbrlContent, stamm, false);
-        pugi::xml_document doc;
-        doc.load_string(wrappedXml.c_str());
-
-        auto ziel = doc.child("Elster").child("TransferHeader").child("Empfaenger").child("Ziel");
-        REQUIRE(std::string(ziel.text().as_string()) == "BY");
-    }
-
-    SECTION("Baden-Württemberg (28xx)") {
-        stamm.finanzamtsNummer = "2801";
-        std::string wrappedXml = wrapper.wrap(xbrlContent, stamm, false);
-        pugi::xml_document doc;
-        doc.load_string(wrappedXml.c_str());
-
-        auto ziel = doc.child("Elster").child("TransferHeader").child("Empfaenger").child("Ziel");
-        REQUIRE(std::string(ziel.text().as_string()) == "BW");
-    }
-
-    SECTION("Nordrhein-Westfalen (5xxx)") {
-        stamm.finanzamtsNummer = "5101";
-        std::string wrappedXml = wrapper.wrap(xbrlContent, stamm, false);
-        pugi::xml_document doc;
-        doc.load_string(wrappedXml.c_str());
-
-        auto ziel = doc.child("Elster").child("TransferHeader").child("Empfaenger").child("Ziel");
-        REQUIRE(std::string(ziel.text().as_string()) == "NW");
-    }
-
-    SECTION("Berlin (11xx)") {
-        stamm.finanzamtsNummer = "1101";
-        std::string wrappedXml = wrapper.wrap(xbrlContent, stamm, false);
-        pugi::xml_document doc;
-        doc.load_string(wrappedXml.c_str());
-
-        auto ziel = doc.child("Elster").child("TransferHeader").child("Empfaenger").child("Ziel");
-        REQUIRE(std::string(ziel.text().as_string()) == "BE");
-    }
-}
-
 TEST_CASE("ElsterWrapper: NutzdatenTicket uniqueness", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
 
     Stammdaten stamm;
     stamm.finanzamtsNummer = "9181";
@@ -214,6 +163,7 @@ TEST_CASE("ElsterWrapper: NutzdatenTicket uniqueness", "[elster]") {
 TEST_CASE("ElsterWrapper: XBRL content preservation", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
 
     Stammdaten stamm;
     stamm.finanzamtsNummer = "9181";
@@ -264,6 +214,7 @@ TEST_CASE("ElsterWrapper: XBRL content preservation", "[elster]") {
 TEST_CASE("ElsterWrapper: DatenLieferant override", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
     config.datenLieferant = "Override Steuerberater GmbH";
 
     Stammdaten stamm;
@@ -284,16 +235,21 @@ TEST_CASE("ElsterWrapper: DatenLieferant override", "[elster]") {
     REQUIRE(std::string(datenLieferant.text().as_string()) == "Override Steuerberater GmbH");
 }
 
-TEST_CASE("ElsterWrapper: HerstellerID validation", "[elster]") {
+TEST_CASE("ElsterWrapper: HerstellerID und Bundesland sind Pflicht", "[elster]") {
     ElsterConfig config;
-    config.herstellerID = "";  // Empty HerstellerID
+    config.bundesland = "BY";
+    REQUIRE_THROWS_AS(ElsterWrapper(config), std::runtime_error);
 
+    // An unknown tax office must not be sent to a made-up state
+    config.herstellerID = "12345";
+    config.bundesland = "";
     REQUIRE_THROWS_AS(ElsterWrapper(config), std::runtime_error);
 }
 
 TEST_CASE("ElsterWrapper: XML well-formedness", "[elster]") {
     ElsterConfig config;
     config.herstellerID = "12345";
+    config.bundesland = "BY";
 
     Stammdaten stamm;
     stamm.finanzamtsNummer = "9181";

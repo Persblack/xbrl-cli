@@ -8,6 +8,7 @@
 
 struct ElsterConfig {
     std::string herstellerID;  // ELSTER HerstellerID — must be set per user (CLI flag or Excel B24)
+    std::string bundesland;    // ELSTER state code of the tax office, see bundeslandCode()
     std::string datenLieferant;
     std::string verfahren = "ElsterBilanz";
     std::string vorgang = "send-Auth";
@@ -46,7 +47,4 @@ private:
 
     // Generate unique NutzdatenTicket (UUID-like identifier)
     std::string generateNutzdatenTicket() const;
-
-    // Map BuFa number to Bundesland code (e.g., "9181" -> "BY")
-    std::string getBundeslandCode(const std::string& bufaNummer) const;
 };

@@ -1,32 +1,27 @@
 #pragma once
 
+#include <map>
 #include <string>
 
-#include <nlohmann/json.hpp>
-
-// BuFa entry: maps a BuFa number to its Bundesland and conversion type
-struct BufaEntry {
-    std::string bundesland;
-    std::string conversionType; // "standard", "nrw", "bayern"
-};
-
-// BuFa directory loaded from config
+// BuFa directory loaded from config: 2-digit BuFa prefix -> ELSTER state code ("91" -> "BY")
 struct BufaVerzeichnis {
-    // Maps BuFa 2-digit prefix to BufaEntry
-    std::map<std::string, BufaEntry> prefixMap;
+    std::map<std::string, std::string> prefixMap;
 };
 
 // Load BuFa directory from JSON file
 BufaVerzeichnis loadBufaVerzeichnis(const std::string& jsonPath);
 
-// Convert simplified tax number (XX/XXX/XXXXX) + BuFa number (4-digit)
+// Convert simplified tax number (state format) + BuFa number (4-digit)
 // to 13-digit federal tax number (bundeseinheitlich)
 // Returns empty string on failure
 std::string convertSteuernummer(const std::string& vereinfacht,
                                  const std::string& bufaNr,
                                  const BufaVerzeichnis& bufa);
 
-// Validate simplified tax number format (XX/XXX/XXXXX)
+// ELSTER state code for a BuFa number, empty string if the prefix is unknown
+std::string bundeslandCode(const std::string& bufaNr, const BufaVerzeichnis& bufa);
+
+// Validate simplified tax number format (all state formats, "/" or space as separator)
 bool validateSteuernummerFormat(const std::string& nr);
 
 // Validate BuFa number format (4 digits)
