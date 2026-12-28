@@ -70,3 +70,9 @@ _deps/
 ebilanz-submit
 ebilanz_tests
 create_test_data
+
+# Python
+__pycache__/
+
+# Agent session exports
+omp-session-*.html
