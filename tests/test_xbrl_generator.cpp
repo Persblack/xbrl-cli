@@ -43,7 +43,8 @@ struct Xbrl {
     std::optional<double> wert(const std::string& tag, const std::string& context = "") const {
         std::optional<double> result;
         int treffer = 0;
-        for (auto node : root().children(("de-gaap-ci:" + tag).c_str())) {
+        const std::string name = "de-gaap-ci:" + tag;  // children() keeps the pointer
+        for (auto node : root().children(name.c_str())) {
             if (!context.empty() && context != node.attribute("contextRef").value()) continue;
             ++treffer;
             if (!node.attribute("xsi:nil")) result = node.text().as_double();
