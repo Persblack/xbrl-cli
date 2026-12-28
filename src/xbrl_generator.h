@@ -16,8 +16,4 @@ public:
 
 private:
     TaxonomieConfig config_;
-
-    // Calculate prior year dates from Stammdaten
-    std::string calculateVorjahrVon(const Stammdaten& stamm) const;
-    std::string calculateVorjahrBis(const Stammdaten& stamm) const;
 };

@@ -7,28 +7,29 @@
   "linkNamespace": "http://www.xbrl.org/2003/linkbase",
   "xlinkNamespace": "http://www.w3.org/1999/xlink",
   "mapping": {
+    "_comment0": "Nur Einzelpositionen; Summen rechnet der Generator über \"summen\". Nicht zugeordnet, weil steuerlich unzulässig: selbst geschaffene Schutzrechte, latente Steuern, aktiver Unterschiedsbetrag (der Validator lehnt sie ab).",
     "_comment": "Bilanz Aktiva — Anlagevermögen — I. Immaterielle VG",
-    "immaterielleVG_schutzrechte": "de-gaap-ci:bs.ass.fixAss.intan.selfmade",
     "immaterielleVG_konzessionen": "de-gaap-ci:bs.ass.fixAss.intan.concessionBrands",
     "immaterielleVG_firmenwert": "de-gaap-ci:bs.ass.fixAss.intan.goodwill",
     "immaterielleVG_anzahlungen": "de-gaap-ci:bs.ass.fixAss.intan.advPaym",
     "immaterielleVG_andere": "de-gaap-ci:bs.ass.fixAss.intan.other",
     "immaterielleVG_summe": "de-gaap-ci:bs.ass.fixAss.intan",
     "_comment2": "Bilanz Aktiva — Anlagevermögen — II. Sachanlagen",
-    "sachanlagen_grundstuecke": "de-gaap-ci:bs.ass.fixAss.tan.landBuildings",
+    "sachanlagen_grundstuecke": "de-gaap-ci:bs.ass.fixAss.tan.landBuildings.misc",
     "sachanlagen_maschinen": "de-gaap-ci:bs.ass.fixAss.tan.machinery",
-    "sachanlagen_bga": "de-gaap-ci:bs.ass.fixAss.tan.otherEquipm.office",
+    "sachanlagen_bga": "de-gaap-ci:bs.ass.fixAss.tan.otherEquipm.misc",
     "sachanlagen_anzahlungen": "de-gaap-ci:bs.ass.fixAss.tan.inConstrAdvPaym",
     "sachanlagen_andere": "de-gaap-ci:bs.ass.fixAss.tan.other",
     "sachanlagen_summe": "de-gaap-ci:bs.ass.fixAss.tan",
     "_comment3": "Bilanz Aktiva — Anlagevermögen — III. Finanzanlagen",
-    "finanzanlagen_verbundenU": "de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil",
-    "finanzanlagen_ausleihungenVerbundenU": "de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.corporations",
-    "finanzanlagen_beteiligungen": "de-gaap-ci:bs.ass.fixAss.fin.particip.other",
-    "finanzanlagen_ausleihungenBeteiligungen": "de-gaap-ci:bs.ass.fixAss.fin.loansToParticip",
+    "finanzanlagen_verbundenU": "de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil.other",
+    "finanzanlagen_ausleihungenVerbundenU": "de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.other",
+    "finanzanlagen_beteiligungen": "de-gaap-ci:bs.ass.fixAss.fin.particip.corporations",
+    "finanzanlagen_beteiligungen_personenges": "de-gaap-ci:bs.ass.fixAss.fin.particip.other",
+    "finanzanlagen_ausleihungenBeteiligungen": "de-gaap-ci:bs.ass.fixAss.fin.loansToParticip.other",
     "finanzanlagen_wertpapiere": "de-gaap-ci:bs.ass.fixAss.fin.securities",
-    "finanzanlagen_sonstigeAusleihungen": "de-gaap-ci:bs.ass.fixAss.fin.otherLoans",
-    "finanzanlagen_andere": "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss",
+    "finanzanlagen_sonstigeAusleihungen": "de-gaap-ci:bs.ass.fixAss.fin.otherLoans.misc",
+    "finanzanlagen_andere": "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss.misc",
     "finanzanlagen_summe": "de-gaap-ci:bs.ass.fixAss.fin",
     "anlagevermoegen_summe": "de-gaap-ci:bs.ass.fixAss",
     "_comment4": "Bilanz Aktiva — Umlaufvermögen — I. Vorräte",
@@ -40,10 +41,11 @@
     "_comment5": "Bilanz Aktiva — Umlaufvermögen — II. Forderungen",
     "_comment_forderung_einlagen": "Forderungen — Eingeforderte noch ausstehende Einlagen",
     "forderungen_eingeforderte_einlagen": "de-gaap-ci:bs.ass.currAss.receiv.other.unpaidCapital",
-    "forderungen_lul": "de-gaap-ci:bs.ass.currAss.receiv.trade",
+    "forderungen_lul": "de-gaap-ci:bs.ass.currAss.receiv.trade.misc",
     "forderungen_verbundenU": "de-gaap-ci:bs.ass.currAss.receiv.affil",
     "forderungen_beteiligungen": "de-gaap-ci:bs.ass.currAss.receiv.particip",
-    "forderungen_sonstige": "de-gaap-ci:bs.ass.currAss.receiv.other.shareholders",
+    "forderungen_sonstige": "de-gaap-ci:bs.ass.currAss.receiv.other.other",
+    "forderungen_sonstige_gesellschafter": "de-gaap-ci:bs.ass.currAss.receiv.other.shareholders",
     "forderungen_summe": "de-gaap-ci:bs.ass.currAss.receiv",
     "_comment6": "Bilanz Aktiva — Umlaufvermögen — III. Wertpapiere",
     "wertpapiere_uv_verbundenU": "de-gaap-ci:bs.ass.currAss.securities.affil",
@@ -54,12 +56,10 @@
     "umlaufvermoegen_summe": "de-gaap-ci:bs.ass.currAss",
     "_comment8": "Bilanz Aktiva — Sonstiges",
     "rechnungsabgrenzung_aktiv": "de-gaap-ci:bs.ass.prepaidExp",
-    "latente_steuern_aktiv": "de-gaap-ci:bs.ass.defTax",
-    "unterschiedsbetrag_aktiv": "de-gaap-ci:bs.ass.SurplusFromOffsetting",
     "fehlbetrag_nicht_durch_eigenkapital_gedeckt": "de-gaap-ci:bs.ass.deficitNotCoveredByCapital",
     "summe_aktiva": "de-gaap-ci:bs.ass",
     "_comment9": "Bilanz Passiva — A. Eigenkapital",
-    "gezeichnetes_kapital": "de-gaap-ci:bs.eqLiab.equity.subscribed",
+    "gezeichnetes_kapital": "de-gaap-ci:bs.eqLiab.equity.subscribed.corp",
     "_comment_ausstehend": "Eigenkapital — Nicht eingeforderte Einlagen (passivisch abgesetzt)",
     "ausstehende_einlagen_nicht_eingefordert": "de-gaap-ci:bs.eqLiab.equity.subscribed.unpaidCap",
     "kapitalruecklage": "de-gaap-ci:bs.eqLiab.equity.capRes",
@@ -72,46 +72,51 @@
     "jahresueberschuss": "de-gaap-ci:bs.eqLiab.equity.netIncome",
     "eigenkapital_summe": "de-gaap-ci:bs.eqLiab.equity",
     "_comment10": "Bilanz Passiva — B. Rückstellungen",
-    "rueckstellungen_pensionen": "de-gaap-ci:bs.eqLiab.accruals.pensions",
-    "rueckstellungen_steuern": "de-gaap-ci:bs.eqLiab.accruals.tax",
+    "rueckstellungen_pensionen": "de-gaap-ci:bs.eqLiab.accruals.pensions.other",
+    "rueckstellungen_steuern": "de-gaap-ci:bs.eqLiab.accruals.tax.misc",
     "rueckstellungen_sonstige": "de-gaap-ci:bs.eqLiab.accruals.other",
     "rueckstellungen_summe": "de-gaap-ci:bs.eqLiab.accruals",
     "_comment11": "Bilanz Passiva — C. Verbindlichkeiten",
     "verbindlichkeiten_anleihen": "de-gaap-ci:bs.eqLiab.liab.securities",
-    "verbindlichkeiten_banken": "de-gaap-ci:bs.eqLiab.liab.bank",
+    "verbindlichkeiten_banken": "de-gaap-ci:bs.eqLiab.liab.bank.misc",
     "verbindlichkeiten_anzahlungen": "de-gaap-ci:bs.eqLiab.liab.advPaym",
-    "verbindlichkeiten_lul": "de-gaap-ci:bs.eqLiab.liab.trade",
+    "verbindlichkeiten_lul": "de-gaap-ci:bs.eqLiab.liab.trade.misc",
     "verbindlichkeiten_wechsel": "de-gaap-ci:bs.eqLiab.liab.notes",
-    "verbindlichkeiten_verbundenU": "de-gaap-ci:bs.eqLiab.liab.assocComp",
-    "verbindlichkeiten_beteiligungen": "de-gaap-ci:bs.eqLiab.liab.particip",
-    "verbindlichkeiten_sonstige": "de-gaap-ci:bs.eqLiab.liab.other.shareholders",
+    "verbindlichkeiten_verbundenU": "de-gaap-ci:bs.eqLiab.liab.assocComp.misc",
+    "verbindlichkeiten_beteiligungen": "de-gaap-ci:bs.eqLiab.liab.particip.misc",
+    "verbindlichkeiten_sonstige": "de-gaap-ci:bs.eqLiab.liab.other.other",
+    "verbindlichkeiten_sonstige_gesellschafter": "de-gaap-ci:bs.eqLiab.liab.other.shareholders",
     "verbindlichkeiten_summe": "de-gaap-ci:bs.eqLiab.liab",
     "_comment12": "Bilanz Passiva — Sonstiges",
     "rechnungsabgrenzung_passiv": "de-gaap-ci:bs.eqLiab.defIncome",
-    "latente_steuern_passiv": "de-gaap-ci:bs.eqLiab.defTax",
     "summe_passiva": "de-gaap-ci:bs.eqLiab",
     "_comment13": "GuV — Gesamtkostenverfahren (verified against de-gaap-ci-2024-04-01.xsd)",
-    "guv_umsatzerloese": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales",
+    "guv_umsatzerloese": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales.grossSales.unknownVAT",
     "guv_bestandsveraenderungen": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.inventoryChange",
     "guv_eigenleistungen": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.ownWork",
-    "guv_sonstige_ertraege": "de-gaap-ci:is.netIncome.regular.operatingTC.otherOpRevenue",
-    "guv_material_roh": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup",
-    "guv_material_leistungen": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services",
+    "guv_sonstige_ertraege": "de-gaap-ci:is.netIncome.regular.operatingTC.otherOpRevenue.nonAllocable",
+    "guv_material_roh": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup.misc",
+    "guv_material_leistungen": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services.unknownVAT",
     "guv_material_summe": "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices",
-    "guv_personal_loehne": "de-gaap-ci:is.netIncome.regular.operatingTC.staff.salaries",
-    "guv_personal_sozial": "de-gaap-ci:is.netIncome.regular.operatingTC.staff.social",
+    "guv_personal_loehne": "de-gaap-ci:is.netIncome.regular.operatingTC.staff.salaries.nonAllocable",
+    "guv_personal_sozial": "de-gaap-ci:is.netIncome.regular.operatingTC.staff.social.other",
     "guv_personal_summe": "de-gaap-ci:is.netIncome.regular.operatingTC.staff",
     "guv_abschreibungen_immateriell_sach": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.other",
-    "guv_abschreibungen_umlauf": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss",
+    "guv_abschreibungen_firmenwert": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.goodwill",
+    "guv_abschreibungen_immateriell": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.otherIntan",
+    "guv_abschreibungen_umlauf": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss.misc",
     "guv_abschreibungen_summe": "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort",
     "guv_sonstige_aufwendungen": "de-gaap-ci:is.netIncome.regular.operatingTC.otherCost.miscellaneous",
-    "guv_ertraege_beteiligungen": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.partnerships",
-    "guv_ertraege_wertpapiere": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities",
-    "guv_zins_ertraege": "de-gaap-ci:is.netIncome.regular.fin.netInterest.income",
-    "guv_abschreibungen_finanz": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships",
-    "guv_zins_aufwendungen": "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses",
+    "guv_ertraege_beteiligungen": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.corporations",
+    "guv_ertraege_beteiligungen_personenges": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.partnerships",
+    "guv_ertraege_wertpapiere": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities.misc",
+    "guv_zins_ertraege": "de-gaap-ci:is.netIncome.regular.fin.netInterest.income.misc",
+    "guv_abschreibungen_finanz": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.financialsExcept.misc",
+    "guv_abschreibungen_finanz_personenges": "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships",
+    "guv_zins_aufwendungen": "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses.misc",
     "_comment14": "GuV — Steuern (ao. Ergebnis entfällt seit BilMoG)",
-    "guv_steuern_einkommen": "de-gaap-ci:is.netIncome.tax",
+    "guv_steuern_einkommen": "de-gaap-ci:is.netIncome.tax.otherIncomeTaxes",
+    "guv_steuern_gewerbesteuer": "de-gaap-ci:is.netIncome.tax.gewst",
     "guv_steuern_sonstige": "de-gaap-ci:is.netIncome.otherTaxes",
     "guv_jahresueberschuss": "de-gaap-ci:is.netIncome"
   },
@@ -123,7 +128,8 @@
         "immaterielleVG_schutzrechte",
         "immaterielleVG_konzessionen",
         "immaterielleVG_firmenwert",
-        "immaterielleVG_anzahlungen"
+        "immaterielleVG_anzahlungen",
+        "immaterielleVG_andere"
       ],
       "auffangTag": "de-gaap-ci:bs.ass.fixAss.intan.other"
     },
@@ -133,7 +139,8 @@
         "sachanlagen_grundstuecke",
         "sachanlagen_maschinen",
         "sachanlagen_bga",
-        "sachanlagen_anzahlungen"
+        "sachanlagen_anzahlungen",
+        "sachanlagen_andere"
       ],
       "auffangTag": "de-gaap-ci:bs.ass.fixAss.tan.other"
     },
@@ -145,9 +152,10 @@
         "finanzanlagen_beteiligungen",
         "finanzanlagen_ausleihungenBeteiligungen",
         "finanzanlagen_wertpapiere",
-        "finanzanlagen_sonstigeAusleihungen"
+        "finanzanlagen_sonstigeAusleihungen",
+        "finanzanlagen_andere"
       ],
-      "auffangTag": "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss"
+      "auffangTag": "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss.misc"
     },
     "vorraete": {
       "summeKey": "vorraete_summe",
@@ -168,12 +176,13 @@
         "forderungen_beteiligungen",
         "forderungen_sonstige"
       ],
-      "auffangTag": "de-gaap-ci:bs.ass.currAss.receiv.other.shareholders"
+      "auffangTag": "de-gaap-ci:bs.ass.currAss.receiv.other.misc"
     },
     "wertpapiere_uv": {
       "summeKey": "wertpapiere_uv_summe",
       "detailKeys": [
-        "wertpapiere_uv_verbundenU"
+        "wertpapiere_uv_verbundenU",
+        "wertpapiere_uv_sonstige"
       ],
       "auffangTag": "de-gaap-ci:bs.ass.currAss.securities.other"
     },
@@ -181,7 +190,8 @@
       "summeKey": "rueckstellungen_summe",
       "detailKeys": [
         "rueckstellungen_pensionen",
-        "rueckstellungen_steuern"
+        "rueckstellungen_steuern",
+        "rueckstellungen_sonstige"
       ],
       "auffangTag": "de-gaap-ci:bs.eqLiab.accruals.other"
     },
@@ -194,9 +204,282 @@
         "verbindlichkeiten_lul",
         "verbindlichkeiten_wechsel",
         "verbindlichkeiten_verbundenU",
-        "verbindlichkeiten_beteiligungen"
+        "verbindlichkeiten_beteiligungen",
+        "verbindlichkeiten_sonstige"
       ],
-      "auffangTag": "de-gaap-ci:bs.eqLiab.liab.other.shareholders"
+      "auffangTag": "de-gaap-ci:bs.eqLiab.liab.other.other"
+    }
+  },
+  "summen": {
+    "_comment": "Summenpositionen und Vorzeichen aus den amtlichen Calculation-Linkbases (balanceSheet, incomeStatement), beschränkt auf die hier gemeldeten Positionen. Nicht aus der Linkbase: netParticipation und netInterest (nachrichtliche Angaben).",
+    "de-gaap-ci:bs.ass": {
+      "de-gaap-ci:bs.ass.currAss": 1,
+      "de-gaap-ci:bs.ass.deficitNotCoveredByCapital": 1,
+      "de-gaap-ci:bs.ass.fixAss": 1,
+      "de-gaap-ci:bs.ass.prepaidExp": 1
+    },
+    "de-gaap-ci:bs.ass.currAss": {
+      "de-gaap-ci:bs.ass.currAss.cashEquiv": 1,
+      "de-gaap-ci:bs.ass.currAss.inventory": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv": 1,
+      "de-gaap-ci:bs.ass.currAss.securities": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.cashEquiv": {
+      "de-gaap-ci:bs.ass.currAss.cashEquiv.cash": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.inventory": {
+      "de-gaap-ci:bs.ass.currAss.inventory.advPaymPaid": 1,
+      "de-gaap-ci:bs.ass.currAss.inventory.finishedAndMerch": 1,
+      "de-gaap-ci:bs.ass.currAss.inventory.inProgress": 1,
+      "de-gaap-ci:bs.ass.currAss.inventory.material": 1,
+      "de-gaap-ci:bs.ass.currAss.inventory.other": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.receiv": {
+      "de-gaap-ci:bs.ass.currAss.receiv.affil": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.other": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.other.unpaidCapital": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.particip": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.trade": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.receiv.other": {
+      "de-gaap-ci:bs.ass.currAss.receiv.other.misc": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.other.other": 1,
+      "de-gaap-ci:bs.ass.currAss.receiv.other.shareholders": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.receiv.trade": {
+      "de-gaap-ci:bs.ass.currAss.receiv.trade.misc": 1
+    },
+    "de-gaap-ci:bs.ass.currAss.securities": {
+      "de-gaap-ci:bs.ass.currAss.securities.affil": 1,
+      "de-gaap-ci:bs.ass.currAss.securities.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss": {
+      "de-gaap-ci:bs.ass.fixAss.fin": 1,
+      "de-gaap-ci:bs.ass.fixAss.intan": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin": {
+      "de-gaap-ci:bs.ass.fixAss.fin.loansToAffil": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.loansToParticip": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.otherLoans": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.particip": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.securities": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.loansToAffil": {
+      "de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.loansToParticip": {
+      "de-gaap-ci:bs.ass.fixAss.fin.loansToParticip.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss": {
+      "de-gaap-ci:bs.ass.fixAss.fin.otherFinAss.misc": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.otherLoans": {
+      "de-gaap-ci:bs.ass.fixAss.fin.otherLoans.misc": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.particip": {
+      "de-gaap-ci:bs.ass.fixAss.fin.particip.corporations": 1,
+      "de-gaap-ci:bs.ass.fixAss.fin.particip.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil": {
+      "de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.intan": {
+      "de-gaap-ci:bs.ass.fixAss.intan.advPaym": 1,
+      "de-gaap-ci:bs.ass.fixAss.intan.concessionBrands": 1,
+      "de-gaap-ci:bs.ass.fixAss.intan.goodwill": 1,
+      "de-gaap-ci:bs.ass.fixAss.intan.other": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.tan": {
+      "de-gaap-ci:bs.ass.fixAss.tan.inConstrAdvPaym": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan.landBuildings": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan.machinery": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan.other": 1,
+      "de-gaap-ci:bs.ass.fixAss.tan.otherEquipm": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.tan.landBuildings": {
+      "de-gaap-ci:bs.ass.fixAss.tan.landBuildings.misc": 1
+    },
+    "de-gaap-ci:bs.ass.fixAss.tan.otherEquipm": {
+      "de-gaap-ci:bs.ass.fixAss.tan.otherEquipm.misc": 1
+    },
+    "de-gaap-ci:bs.eqLiab": {
+      "de-gaap-ci:bs.eqLiab.accruals": 1,
+      "de-gaap-ci:bs.eqLiab.defIncome": 1,
+      "de-gaap-ci:bs.eqLiab.equity": 1,
+      "de-gaap-ci:bs.eqLiab.liab": 1
+    },
+    "de-gaap-ci:bs.eqLiab.accruals": {
+      "de-gaap-ci:bs.eqLiab.accruals.other": 1,
+      "de-gaap-ci:bs.eqLiab.accruals.pensions": 1,
+      "de-gaap-ci:bs.eqLiab.accruals.tax": 1
+    },
+    "de-gaap-ci:bs.eqLiab.accruals.pensions": {
+      "de-gaap-ci:bs.eqLiab.accruals.pensions.other": 1
+    },
+    "de-gaap-ci:bs.eqLiab.accruals.tax": {
+      "de-gaap-ci:bs.eqLiab.accruals.tax.misc": 1
+    },
+    "de-gaap-ci:bs.eqLiab.equity": {
+      "de-gaap-ci:bs.eqLiab.equity.capRes": 1,
+      "de-gaap-ci:bs.eqLiab.equity.deficitNotCoveredByCapital": 1,
+      "de-gaap-ci:bs.eqLiab.equity.profitLoss": 1,
+      "de-gaap-ci:bs.eqLiab.equity.revenueRes": 1,
+      "de-gaap-ci:bs.eqLiab.equity.subscribed": 1
+    },
+    "de-gaap-ci:bs.eqLiab.equity.revenueRes": {
+      "de-gaap-ci:bs.eqLiab.equity.revenueRes.legal": 1,
+      "de-gaap-ci:bs.eqLiab.equity.revenueRes.other": 1,
+      "de-gaap-ci:bs.eqLiab.equity.revenueRes.sharesParentComp": 1,
+      "de-gaap-ci:bs.eqLiab.equity.revenueRes.statutory": 1
+    },
+    "de-gaap-ci:bs.eqLiab.equity.subscribed": {
+      "de-gaap-ci:bs.eqLiab.equity.subscribed.corp": 1,
+      "de-gaap-ci:bs.eqLiab.equity.subscribed.unpaidCap": -1
+    },
+    "de-gaap-ci:bs.eqLiab.liab": {
+      "de-gaap-ci:bs.eqLiab.liab.advPaym": 1,
+      "de-gaap-ci:bs.eqLiab.liab.assocComp": 1,
+      "de-gaap-ci:bs.eqLiab.liab.bank": 1,
+      "de-gaap-ci:bs.eqLiab.liab.notes": 1,
+      "de-gaap-ci:bs.eqLiab.liab.other": 1,
+      "de-gaap-ci:bs.eqLiab.liab.particip": 1,
+      "de-gaap-ci:bs.eqLiab.liab.securities": 1,
+      "de-gaap-ci:bs.eqLiab.liab.trade": 1
+    },
+    "de-gaap-ci:bs.eqLiab.liab.assocComp": {
+      "de-gaap-ci:bs.eqLiab.liab.assocComp.misc": 1
+    },
+    "de-gaap-ci:bs.eqLiab.liab.bank": {
+      "de-gaap-ci:bs.eqLiab.liab.bank.misc": 1
+    },
+    "de-gaap-ci:bs.eqLiab.liab.other": {
+      "de-gaap-ci:bs.eqLiab.liab.other.other": 1,
+      "de-gaap-ci:bs.eqLiab.liab.other.shareholders": 1
+    },
+    "de-gaap-ci:bs.eqLiab.liab.particip": {
+      "de-gaap-ci:bs.eqLiab.liab.particip.misc": 1
+    },
+    "de-gaap-ci:bs.eqLiab.liab.trade": {
+      "de-gaap-ci:bs.eqLiab.liab.trade.misc": 1
+    },
+    "de-gaap-ci:is.netIncome": {
+      "de-gaap-ci:is.netIncome.collItemChangeProfitHbst": 1,
+      "de-gaap-ci:is.netIncome.eat": 1,
+      "de-gaap-ci:is.netIncome.otherTaxes": -1
+    },
+    "de-gaap-ci:is.netIncome.eat": {
+      "de-gaap-ci:is.netIncome.regular.fin": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC": 1,
+      "de-gaap-ci:is.netIncome.tax": -1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin": {
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses": -1,
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.income": 1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc": -1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities": 1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netInterest": {
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses": -1,
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.income": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses": {
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.expenses.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netInterest.income": {
+      "de-gaap-ci:is.netIncome.regular.fin.netInterest.income.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netParticipation": {
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc": -1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities": 1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc": {
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.financialsExcept": 1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.financialsExcept": {
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.financialsExcept.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities": {
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earningSecurities.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings": {
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.corporations": 1,
+      "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.partnerships": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort": -1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.otherCost": -1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.staff": -1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.goodwill": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.otherIntan": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.tan": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.tan": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.other": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices": -1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.otherOpRevenue": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup.misc": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services.unknownVAT": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.inventoryChange": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.ownWork": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales.grossSales": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales.grossSales": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales.grossSales.unknownVAT": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.otherCost": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.otherCost.miscellaneous": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.otherOpRevenue": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.otherOpRevenue.nonAllocable": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.staff": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.staff.salaries": 1,
+      "de-gaap-ci:is.netIncome.regular.operatingTC.staff.social": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.staff.salaries": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.staff.salaries.nonAllocable": 1
+    },
+    "de-gaap-ci:is.netIncome.regular.operatingTC.staff.social": {
+      "de-gaap-ci:is.netIncome.regular.operatingTC.staff.social.other": 1
+    },
+    "de-gaap-ci:is.netIncome.tax": {
+      "de-gaap-ci:is.netIncome.tax.gewst": 1,
+      "de-gaap-ci:is.netIncome.tax.otherIncomeTaxes": 1
     }
   },
   "mussfelder": [
@@ -894,18 +1177,5 @@
     "de-gaap-ci:is.netIncome.tax",
     "de-gaap-ci:is.netIncome.tax.gewst",
     "de-gaap-ci:kke"
-  ],
-  "stammdatenMapping": {
-    "_comment": "XBRL tags for company master data — note: stammdaten are generated directly in xbrl_generator.cpp, not driven by this mapping",
-    "firmenname": "de-gcd:genInfo.company.id.name",
-    "rechtsform": "de-gcd:genInfo.company.id.legalStatus",
-    "strasse": "de-gcd:genInfo.company.id.location.street",
-    "plz": "de-gcd:genInfo.company.id.location.zipCode",
-    "ort": "de-gcd:genInfo.company.id.location.city",
-    "handelsregisterNr": "de-gcd:genInfo.company.id.Incorporation.number",
-    "registergericht": "de-gcd:genInfo.company.id.Incorporation.court",
-    "wirtschaftsjahrVon": "de-gcd:genInfo.report.period.fiscalYearBegin",
-    "wirtschaftsjahrBis": "de-gcd:genInfo.report.period.fiscalYearEnd",
-    "bilanzstichtag": "de-gcd:genInfo.report.period.balSheetClosingDate"
-  }
+  ]
 }

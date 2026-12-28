@@ -4,7 +4,7 @@
 
 class Validator {
 public:
-    // Validate all data according to the 12 rules defined in CLAUDE.md
+    // Validate all data according to the rules listed in CLAUDE.md
     ValidationResult validate(const Stammdaten& stamm,
                               const BilanzData& bilanz,
                               const GuVData& guv) const;

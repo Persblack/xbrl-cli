@@ -1,4 +1,6 @@
 #include "xbrl_generator.h"
+#include "positionen.h"
+#include "utils.h"
 
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
@@ -10,15 +12,15 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 
 namespace {
 
 constexpr double EPSILON = 0.01;
 
-// ponytail: the template carries book values only (no AK, no accumulated
-// depreciation), so any Anlagenspiegel built from it mislabels depreciation as
-// disposals. Until the template carries gross cost + accDepr, do not assert one.
-constexpr bool kEmitAnlagenspiegel = true;  // ERiC: mandatory for fiscal years from 2025
+const std::string NS = "de-gaap-ci:";
+
+using Betraege = std::map<std::string, double>;
 
 std::string formatDecimal(double value) {
     // ERiC rejects "-0.00" (zahlNullEnthaeltVorzeichen): normalise negative zero.
@@ -79,6 +81,58 @@ void addStringFact(pugi::xml_node& root, const std::string& tag,
     fact.text().set(value.c_str());
 }
 
+void addNilFact(pugi::xml_node& root, const std::string& tag, const std::string& contextRef) {
+    auto fact = root.append_child(tag.c_str());
+    fact.append_attribute("contextRef") = contextRef.c_str();
+    fact.append_attribute("xsi:nil") = "true";
+}
+
+// Position amounts -> XBRL facts of the leaf positions. Subtotals are left out: they are
+// computed by rechneSumme(), so they always match the calculation linkbase.
+Betraege einzelposten(const TaxonomieConfig& config, const Betraege& eingetragen) {
+    Betraege positionen = eingetragen;
+    for (const auto& davon : DAVON_POSITIONEN) {
+        auto von = positionen.find(davon.von);
+        if (von != positionen.end()) von->second -= betrag(positionen, davon.id);
+    }
+    Betraege facts;
+    for (const auto& [id, value] : positionen) {
+        auto it = config.mapping.find(id);
+        if (it != config.mapping.end() && config.summen.count(it->second) == 0) facts[it->second] = value;
+    }
+    // Catch-all: a group sum without any detail goes to the "not allocable" position. Checked
+    // on the figures as entered, because a row that is entirely "davon" is zero by now.
+    for (const auto& [name, auffang] : config.auffangpositionen) {
+        const double summe = betrag(eingetragen, auffang.summeKey);
+        const bool leer = std::all_of(auffang.detailKeys.begin(), auffang.detailKeys.end(),
+            [&](const std::string& id) { return std::abs(betrag(eingetragen, id)) < EPSILON / 2; });
+        if (leer && std::abs(summe) >= EPSILON / 2) {
+            facts[auffang.auffangTag] = summe;
+            spdlog::debug("Auffangposition {}: {}", name, auffang.auffangTag);
+        }
+    }
+    return facts;
+}
+
+// Fill in a sum tag and every sum below it, bottom-up
+double rechneSumme(const TaxonomieConfig& config, const std::string& tag, Betraege& facts) {
+    auto gruppe = config.summen.find(tag);
+    if (gruppe == config.summen.end()) return betrag(facts, tag);
+    double summe = 0.0;
+    for (const auto& [kind, vorzeichen] : gruppe->second) {
+        summe += vorzeichen * rechneSumme(config, kind, facts);
+    }
+    return facts[tag] = summe;
+}
+
+// Last line of defence: a figure without XBRL mapping must stop the filing, not vanish from it
+void pruefeSumme(const std::string& was, double gerechnet, double eingetragen) {
+    if (std::abs(gerechnet - eingetragen) >= EPSILON / 2) {
+        throw std::runtime_error(was + ": Die XBRL-Positionen ergeben " + formatCurrency(gerechnet) +
+                                 " EUR, die Excel-Datei weist " + formatCurrency(eingetragen) + " EUR aus.");
+    }
+}
+
 } // anonymous namespace
 
 XBRLGenerator::XBRLGenerator(const TaxonomieConfig& config)
@@ -130,25 +184,15 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     createInstantContext(root, "current_instant", stamm.bilanzstichtag,
                          stamm.steuernummerBund);
 
-    // Prior year period dates (needed for GCD even without prior contexts)
-    std::string vorjahrVon = calculateVorjahrVon(stamm);
-    std::string vorjahrBis = calculateVorjahrBis(stamm);
-
-    // HAOE (Einheitsbilanz): no prior period contexts.
-    // ERiC rejects prior contexts for HAOE: "keine Handelsbilanz vor" (170205105)
-    // Prior year data is not expected for Einheitsbilanz.
-    // createContext(root, "prior", vorjahrVon, vorjahrBis, stamm.steuernummerBund);
-    // createInstantContext(root, "prior_instant", vorjahrBis, stamm.steuernummerBund);
+    // No prior-period contexts: ERiC rejects them ("keine Handelsbilanz vor", 170205105)
 
     // Dimensional contexts for full Anlagenspiegel (BAL)
     // Hypercube cube_.nt.ass.gross requires both dimensions:
     //   dim_taxTrans (with domain dim_taxBal) and dim_changes.nt.ass.gross
     // Note: condensed form (cube_.nt.ass.gross_short) is FORBIDDEN by ERiC rule 170405047
-    // ERiC requires sub-categories (not just total bs.ass.fixAss), so create contexts for:
-    //   intan, tan, fin (the three main fixed asset categories)
-    auto createDimContext = [&](const char* ctxId, const char* dimMember) {
+    auto createDimContext = [&](const std::string& ctxId, const std::string& dimMember) {
         auto ctx = root.append_child("context");
-        ctx.append_attribute("id") = ctxId;
+        ctx.append_attribute("id") = ctxId.c_str();
         auto entity = ctx.append_child("entity");
         auto id = entity.append_child("identifier");
         id.append_attribute("scheme") = "http://www.rzf-nrw.de/Steuernummer";
@@ -162,14 +206,8 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
         taxMember.text().set("de-gaap-ci:dim_comBal");
         auto assMember = scenario.append_child("xbrldi:explicitMember");
         assMember.append_attribute("dimension") = "de-gaap-ci:dim_changes.nt.ass.gross";
-        assMember.text().set(dimMember);
+        assMember.text().set(dimMember.c_str());
     };
-    if (kEmitAnlagenspiegel) {
-    createDimContext("current_d_fixAss", "de-gaap-ci:bs.ass.fixAss");        // total (parent)
-    createDimContext("current_d_fixAss_intan", "de-gaap-ci:bs.ass.fixAss.intan");
-    createDimContext("current_d_fixAss_tan", "de-gaap-ci:bs.ass.fixAss.tan");
-    createDimContext("current_d_fixAss_fin", "de-gaap-ci:bs.ass.fixAss.fin");
-    }
 
     // ── Units ──
     auto unit = root.append_child("unit");
@@ -210,8 +248,8 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     {
         std::string streetName = stamm.strasse;
         std::string houseNo;
-        // Try to extract house number from end of street string (e.g., "Musterstr. 10" → "Musterstr.", "10")
-        std::regex houseNoPattern(R"(^(.+?)\s+(\d+\s*\w?)$)");
+        // House number at the end of the street: "10", "10 a", "10-12", "5/7"
+        std::regex houseNoPattern(R"(^(.+?)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$)");
         std::smatch match;
         if (std::regex_match(stamm.strasse, match, houseNoPattern)) {
             streetName = match[1].str();
@@ -230,7 +268,7 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     // (Technischer Leitfaden zur HGB-Taxonomie, Kap. B.4.1 "Rechtsformen"),
     // so only this enumeration child differs: every other KSt-specific
     // emission in this file (KKE nil, statementType.tax nil, the
-    // rechtsformfremd nil-handling, sizeClass KK, incomeClassification)
+    // rechtsformfremd nil-handling, incomeClassification)
     // is identical for a UG.
     {
         auto legalStatus = root.append_child("de-gcd:genInfo.company.id.legalStatus");
@@ -243,23 +281,14 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
 
     // Company registration (Handelsregister)
     addStringFact(root, "de-gcd:genInfo.company.id.Incorporation.court", stamm.registergericht, "current");
-    // Parse HRB number from handelsregisterNr (e.g., "HRB 12345" -> prefix=HRB, number=12345)
     {
         auto hrType = root.append_child("de-gcd:genInfo.company.id.Incorporation.Type");
         auto child = hrType.append_child("de-gcd:genInfo.company.id.Incorporation.Type.Type.HR");
         child.append_attribute("contextRef") = "current";
     }
-    // Extract just the number part from "HRB 12345"
     {
-        std::string hrNr = stamm.handelsregisterNr;
         std::string prefix, number;
-        auto spacePos = hrNr.find(' ');
-        if (spacePos != std::string::npos) {
-            prefix = hrNr.substr(0, spacePos);
-            number = hrNr.substr(spacePos + 1);
-        } else {
-            number = hrNr;
-        }
+        splitHandelsregisterNr(stamm.handelsregisterNr, prefix, number);
         addStringFact(root, "de-gcd:genInfo.company.id.Incorporation.prefix", prefix, "current");
         addStringFact(root, "de-gcd:genInfo.company.id.Incorporation.number", number, "current");
     }
@@ -287,7 +316,7 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     }
 
     // Business description (Geschäftszweck)
-    addStringFact(root, "de-gcd:genInfo.company.id.business", "Holding", "current");
+    addStringFact(root, "de-gcd:genInfo.company.id.business", stamm.geschaeftszweck, "current");
 
     // Not a domestic branch of foreign company — nil child item
     {
@@ -313,66 +342,42 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
         opt.append_attribute("xsi:nil") = "true";
     }
 
-    // Shareholder (Gesellschafter) — tuple with required fields
-    {
-        auto sh = root.append_child("de-gcd:genInfo.company.id.shareholder");
-        // Name (required)
-        auto name = sh.append_child("de-gcd:genInfo.company.id.shareholder.name");
-        name.append_attribute("contextRef") = "current";
-        name.text().set(stamm.geschaeftsfuehrer.c_str());
-        // ID
-        auto id = sh.append_child("de-gcd:genInfo.company.id.shareholder.id");
-        id.append_attribute("contextRef") = "current";
-        id.text().set("1");
-        // Group — nil child (not applicable for Kapitalgesellschaft)
-        auto group = sh.append_child("de-gcd:genInfo.company.id.shareholder.group");
-        auto groupChild = group.append_child("de-gcd:genInfo.company.id.shareholder.group.limPartner");
-        groupChild.append_attribute("contextRef") = "current";
-        groupChild.append_attribute("xsi:nil") = "true";
-        // currentnumber — rechtsformfremd for KSt, but Mussfeld → nil (pureIntegerItemType needs unitRef)
-        auto cn = sh.append_child("de-gcd:genInfo.company.id.shareholder.currentnumber");
-        cn.append_attribute("contextRef") = "current";
-        cn.append_attribute("unitRef") = "pure";
-        cn.append_attribute("xsi:nil") = "true";
-        // Tax number — nil (shareholder's personal Steuernummer)
-        auto taxNum = sh.append_child("de-gcd:genInfo.company.id.shareholder.taxnumber");
-        taxNum.append_attribute("contextRef") = "current";
-        taxNum.append_attribute("xsi:nil") = "true";
-        // Tax ID — nil
-        auto taxId = sh.append_child("de-gcd:genInfo.company.id.shareholder.taxid");
-        taxId.append_attribute("contextRef") = "current";
-        taxId.append_attribute("xsi:nil") = "true";
-        // WID — nil
-        auto wid = sh.append_child("de-gcd:genInfo.company.id.shareholder.WID");
-        wid.append_attribute("contextRef") = "current";
-        wid.append_attribute("xsi:nil") = "true";
-        // Legal status — Kapitalgesellschaft (KOER)
-        auto ls = sh.append_child("de-gcd:genInfo.company.id.shareholder.legalStatus");
-        auto lsChild = ls.append_child("de-gcd:genInfo.company.id.shareholder.legalStatus.legalStatus.NPP");
-        lsChild.append_attribute("contextRef") = "current";
-        // ShareDivideKey — 100/100 for sole shareholder
-        auto sdk = sh.append_child("de-gcd:genInfo.company.id.shareholder.ShareDivideKey");
-        auto num = sdk.append_child("de-gcd:genInfo.company.id.shareholder.ShareDivideKey.numerator");
-        num.append_attribute("contextRef") = "current";
-        num.text().set("100");
-        auto den = sdk.append_child("de-gcd:genInfo.company.id.shareholder.ShareDivideKey.denominator");
-        den.append_attribute("contextRef") = "current";
-        den.text().set("100");
-        // SpecialBalanceRequired — rechtsformfremd for KSt → nil
-        auto sbr = sh.append_child("de-gcd:genInfo.company.id.shareholder.SpecialBalanceRequired");
-        sbr.append_attribute("contextRef") = "current";
-        sbr.append_attribute("xsi:nil") = "true";
-        // extensionRequired — rechtsformfremd for KSt → nil
-        auto er = sh.append_child("de-gcd:genInfo.company.id.shareholder.extensionRequired");
-        er.append_attribute("contextRef") = "current";
-        er.append_attribute("xsi:nil") = "true";
+    // Shareholders (Gesellschafter) — one tuple each, children in XSD sequence order
+    int gesellschafterNr = 0;
+    for (const auto& g : stamm.gesellschafter) {
+        const std::string T = "de-gcd:genInfo.company.id.shareholder";
+        auto sh = root.append_child(T.c_str());
+        addStringFact(sh, T + ".name", g.name, "current");
+        addStringFact(sh, T + ".FirstName", g.vorname, "current");
+        addStringFact(sh, T + ".id", std::to_string(++gesellschafterNr), "current");
+        // Partner group and currentnumber: only for partnerships, but Mussfeld → nil
+        auto group = sh.append_child((T + ".group").c_str());
+        addNilFact(group, T + ".group.limPartner", "current");
+        addNilFact(sh, T + ".currentnumber", "current");
+        sh.last_child().append_attribute("unitRef") = "pure";
+        // Tax numbers of the shareholder: not collected → nil
+        addNilFact(sh, T + ".taxnumber", "current");
+        addNilFact(sh, T + ".taxid", "current");
+        addNilFact(sh, T + ".WID", "current");
+        auto ls = sh.append_child((T + ".legalStatus").c_str());
+        ls.append_child((T + ".legalStatus.legalStatus." + g.art).c_str()).append_attribute("contextRef") = "current";
+        // Share = nominal amount / subscribed capital, both whole EUR (§ 5 Abs. 2 GmbHG)
+        auto sdk = sh.append_child((T + ".ShareDivideKey").c_str());
+        addStringFact(sdk, T + ".ShareDivideKey.numerator", std::to_string(std::llround(g.nennbetrag)), "current");
+        addStringFact(sdk, T + ".ShareDivideKey.denominator",
+                      std::to_string(std::llround(bilanz.gezeichnetesKapital)), "current");
+        // Only for partnerships, but Mussfeld → nil
+        addNilFact(sh, T + ".SpecialBalanceRequired", "current");
+        addNilFact(sh, T + ".extensionRequired", "current");
     }
 
-    // Size class — KK (Kleinstkapitalgesellschaft) for small Kapitalgesellschaften (§267a HGB)
+    // Size class (§§ 267, 267a HGB): KstK = Kleinstkapitalgesellschaft, KK = kleine Kapitalgesellschaft
     {
         auto sc = root.append_child("de-gcd:genInfo.company.id.sizeClass");
-        auto child = sc.append_child("de-gcd:genInfo.company.id.sizeClass.sizeClass.KK");
-        child.append_attribute("contextRef") = "current";
+        const char* sizeClass = (stamm.groessenklasse == "kleinst")
+            ? "de-gcd:genInfo.company.id.sizeClass.sizeClass.KstK"
+            : "de-gcd:genInfo.company.id.sizeClass.sizeClass.KK";
+        sc.append_child(sizeClass).append_attribute("contextRef") = "current";
     }
 
     // Report period dates
@@ -382,10 +387,19 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     // Report period (usually same as fiscal year for annual reports)
     addStringFact(root, "de-gcd:genInfo.report.period.reportPeriodBegin", stamm.wirtschaftsjahrVon, "current");
     addStringFact(root, "de-gcd:genInfo.report.period.reportPeriodEnd", stamm.wirtschaftsjahrBis, "current");
-    // Prior year dates — Mussfeld (required even for HAOE)
-    addStringFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearBegin", vorjahrVon, "current");
-    addStringFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearEnd", vorjahrBis, "current");
-    addStringFact(root, "de-gcd:genInfo.report.period.balSheetClosingDatePreviousYear", vorjahrBis, "current");
+    // Prior year dates — Mussfeld; a company in its first year has none → nil
+    if (stamm.erstjahr) {
+        addNilFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearBegin", "current");
+        addNilFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearEnd", "current");
+        addNilFact(root, "de-gcd:genInfo.report.period.balSheetClosingDatePreviousYear", "current");
+    } else {
+        const std::string vorjahrVon = stamm.vorjahrVon.empty() ? plusYears(stamm.wirtschaftsjahrVon, -1)
+                                                                : stamm.vorjahrVon;
+        const std::string vorjahrBis = previousDay(stamm.wirtschaftsjahrVon);
+        addStringFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearBegin", vorjahrVon, "current");
+        addStringFact(root, "de-gcd:genInfo.report.period.fiscalPreviousYearEnd", vorjahrBis, "current");
+        addStringFact(root, "de-gcd:genInfo.report.period.balSheetClosingDatePreviousYear", vorjahrBis, "current");
+    }
 
     // The submitted figures are the HGB financial statements. Tax-only partnership
     // classifications are supplied through the structured reconciliation below.
@@ -450,7 +464,7 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
     addNilReportElement("EB");    // Eröffnungsbilanz — not applicable (regular filing)
     addReportElement("STU");      // Strukturierte Überleitungsrechnung
     addReportElement("BVV");      // Beteiligungsübersicht — required when GuV is declared
-    if (kEmitAnlagenspiegel) addReportElement("BAL"); else addNilReportElement("BAL");
+    addReportElement("BAL");      // Anlagenspiegel — mandatory for fiscal years from 2025
     addNilReportElement("KKE");   // Kapitalkontenentwicklung — not applicable (KSt)
     addNilReportElement("SGE");   // Sonderbilanzen — not applicable
     addNilReportElement("SGEP");  // Ergänzungsbilanzen — not applicable
@@ -524,464 +538,104 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
         yearEnd.append_attribute("xsi:nil") = "true";
     }
 
-    // ── Build resolved XBRL fact maps ──
-    // Convert position IDs to XBRL tags, apply auffangpositionen, then
-    // recompute all summary positions to match the calculation linkbase.
-
-    // Helper to map position IDs to XBRL tags
-    auto mapPositions = [&](const std::map<std::string, double>& positions,
-                            std::map<std::string, double>& facts) {
-        for (const auto& [posId, value] : positions) {
-            auto it = config_.mapping.find(posId);
-            if (it == config_.mapping.end()) {
-                if (posId.find("_comment") == std::string::npos) {
-                    spdlog::warn("Keine XBRL-Zuordnung für Position: {}", posId);
-                }
-                continue;
-            }
-            facts[it->second] = value;
-        }
-    };
-
-    // Helper to apply auffangpositionen (catch-all logic)
-    auto applyAuffang = [&](const std::map<std::string, double>& positions,
-                            std::map<std::string, double>& facts) {
-        for (const auto& [groupName, auffang] : config_.auffangpositionen) {
-            bool allDetailZero = true;
-            for (const auto& detailKey : auffang.detailKeys) {
-                auto it = positions.find(detailKey);
-                if (it != positions.end() && std::abs(it->second) >= EPSILON) {
-                    allDetailZero = false;
-                    break;
-                }
-            }
-            auto sumIt = positions.find(auffang.summeKey);
-            double sumValue = (sumIt != positions.end()) ? sumIt->second : 0.0;
-            if (allDetailZero && std::abs(sumValue) >= EPSILON) {
-                facts[auffang.auffangTag] = sumValue;  // Override existing 0
-                spdlog::debug("Auffangposition {}: {} = {}", groupName, auffang.auffangTag, sumValue);
-            }
-        }
-    };
-
-    // Helper to get a fact value (0.0 if not present)
-    auto getFact = [](const std::map<std::string, double>& facts, const std::string& tag) -> double {
-        auto it = facts.find(tag);
-        return (it != facts.end()) ? it->second : 0.0;
-    };
-
-    // Recompute all balance sheet summaries bottom-up to match calculation linkbase.
-    // Each summary position must equal the sum of its children.
-    // We compute from deepest level up (leaves → intermediates → totals).
-    auto recomputeBilanzSummaries = [&](std::map<std::string, double>& f) {
-        const std::string P = "de-gaap-ci:";
-        auto get = [&](const std::string& suffix) { return getFact(f, P + suffix); };
-        auto set = [&](const std::string& suffix, double v) { f[P + suffix] = v; };
-
-        // ── Deepest children first (leaf → intermediate) ──
-
-        // Cash equivalents: cashEquiv = cashEquiv.cash (only child in calc linkbase)
-        set("bs.ass.currAss.cashEquiv",
-            get("bs.ass.currAss.cashEquiv.cash"));
-
-        // Loans to affiliated: loansToAffil = corporations + partnerships
-        set("bs.ass.fixAss.fin.loansToAffil",
-            get("bs.ass.fixAss.fin.loansToAffil.corporations") +
-            get("bs.ass.fixAss.fin.loansToAffil.partnerships"));
-
-        // Receivables other: sum of all sub-classifications
-        // Note: unpaidCapitalLimited/UnlimitedLiablePartner are rechtsformfremd for KSt
-        set("bs.ass.currAss.receiv.other",
-            get("bs.ass.currAss.receiv.other.assetManaging") +
-            get("bs.ass.currAss.receiv.other.commPart") +
-            get("bs.ass.currAss.receiv.other.reInsurClaim") +
-            get("bs.ass.currAss.receiv.other.shareholders"));
-
-        // Tangible office/business equipment: sum the detail positions.
-        set("bs.ass.fixAss.tan.otherEquipm",
-            get("bs.ass.fixAss.tan.otherEquipm.factory") +
-            get("bs.ass.fixAss.tan.otherEquipm.office") +
-            get("bs.ass.fixAss.tan.otherEquipm.gwg") +
-            get("bs.ass.fixAss.tan.otherEquipm.gwgsammelposten") +
-            get("bs.ass.fixAss.tan.otherEquipm.otherbga") +
-            get("bs.ass.fixAss.tan.otherEquipm.misc") +
-            get("bs.ass.fixAss.tan.otherEquipm.passengerCars") +
-            get("bs.ass.fixAss.tan.otherEquipm.comVehicle") +
-            get("bs.ass.fixAss.tan.otherEquipm.otherTransportMeans"));
-
-        // Participation in a GbR: detail -> commercial partnership -> partnership -> total.
-        set("bs.ass.fixAss.fin.particip.partnerships.commPart",
-            get("bs.ass.fixAss.fin.particip.partnerships.commPart.other") +
-            get("bs.ass.fixAss.fin.particip.partnerships.commPart.silentAtyp"));
-        set("bs.ass.fixAss.fin.particip.partnerships",
-            get("bs.ass.fixAss.fin.particip.partnerships.commPart") +
-            get("bs.ass.fixAss.fin.particip.partnerships.assetManaging"));
-        set("bs.ass.fixAss.fin.particip",
-            get("bs.ass.fixAss.fin.particip.corporations") +
-            get("bs.ass.fixAss.fin.particip.partnerships") +
-            get("bs.ass.fixAss.fin.particip.assoc") +
-            get("bs.ass.fixAss.fin.particip.generalPartners") +
-            get("bs.ass.fixAss.fin.particip.jointVent") +
-            get("bs.ass.fixAss.fin.particip.silent") +
-            get("bs.ass.fixAss.fin.particip.other"));
-
-        // Liabilities other: sum of sub-classifications
-        set("bs.eqLiab.liab.other",
-            get("bs.eqLiab.liab.other.shareholders"));
-
-        // ── Standard summaries ──
-
-        // Intangible assets
-        set("bs.ass.fixAss.intan",
-            get("bs.ass.fixAss.intan.selfmade") + get("bs.ass.fixAss.intan.concessionBrands") +
-            get("bs.ass.fixAss.intan.goodwill") + get("bs.ass.fixAss.intan.advPaym") +
-            get("bs.ass.fixAss.intan.other"));
-        // Tangible assets
-        set("bs.ass.fixAss.tan",
-            get("bs.ass.fixAss.tan.landBuildings") + get("bs.ass.fixAss.tan.machinery") +
-            get("bs.ass.fixAss.tan.otherEquipm") + get("bs.ass.fixAss.tan.inConstrAdvPaym") +
-            get("bs.ass.fixAss.tan.other"));
-        // Financial assets
-        set("bs.ass.fixAss.fin",
-            get("bs.ass.fixAss.fin.sharesInAffil") + get("bs.ass.fixAss.fin.loansToAffil") +
-            get("bs.ass.fixAss.fin.particip") + get("bs.ass.fixAss.fin.loansToParticip") +
-            get("bs.ass.fixAss.fin.securities") + get("bs.ass.fixAss.fin.otherLoans") +
-            get("bs.ass.fixAss.fin.otherFinAss"));
-        // Total fixed assets
-        set("bs.ass.fixAss",
-            get("bs.ass.fixAss.intan") + get("bs.ass.fixAss.tan") + get("bs.ass.fixAss.fin"));
-        // Inventory
-        set("bs.ass.currAss.inventory",
-            get("bs.ass.currAss.inventory.material") + get("bs.ass.currAss.inventory.inProgress") +
-            get("bs.ass.currAss.inventory.finishedAndMerch") + get("bs.ass.currAss.inventory.advPaymPaid"));
-        // Receivables
-        set("bs.ass.currAss.receiv",
-            get("bs.ass.currAss.receiv.trade") + get("bs.ass.currAss.receiv.affil") +
-            get("bs.ass.currAss.receiv.particip") + get("bs.ass.currAss.receiv.other") +
-            get("bs.ass.currAss.receiv.other.unpaidCapital"));
-        // Securities (current)
-        set("bs.ass.currAss.securities",
-            get("bs.ass.currAss.securities.affil") + get("bs.ass.currAss.securities.other"));
-        // Total current assets
-        set("bs.ass.currAss",
-            get("bs.ass.currAss.inventory") + get("bs.ass.currAss.receiv") +
-            get("bs.ass.currAss.securities") + get("bs.ass.currAss.cashEquiv"));
-        // Total assets
-        set("bs.ass",
-            get("bs.ass.fixAss") + get("bs.ass.currAss") + get("bs.ass.prepaidExp") +
-            get("bs.ass.defTax") + get("bs.ass.SurplusFromOffsetting") +
-            get("bs.ass.deficitNotCoveredByCapital"));
-
-        // Subscribed capital: taxonomy calc = corp(+1) - unpaidCap(-1)
-        // corp = the full registered capital (Stammkapital)
-        set("bs.eqLiab.equity.subscribed",
-            get("bs.eqLiab.equity.subscribed.corp") - get("bs.eqLiab.equity.subscribed.unpaidCap"));
-        // Revenue reserves
-        set("bs.eqLiab.equity.revenueRes",
-            get("bs.eqLiab.equity.revenueRes.legal") + get("bs.eqLiab.equity.revenueRes.sharesParentComp") +
-            get("bs.eqLiab.equity.revenueRes.statutory") + get("bs.eqLiab.equity.revenueRes.other"));
-        // Total equity
-        set("bs.eqLiab.equity",
-            get("bs.eqLiab.equity.subscribed") + get("bs.eqLiab.equity.capRes") +
-            get("bs.eqLiab.equity.revenueRes") + get("bs.eqLiab.equity.profitLoss") +
-            get("bs.eqLiab.equity.netIncome") +
-            get("bs.eqLiab.equity.deficitNotCoveredByCapital"));
-        // Accruals
-        set("bs.eqLiab.accruals",
-            get("bs.eqLiab.accruals.pensions") + get("bs.eqLiab.accruals.tax") +
-            get("bs.eqLiab.accruals.other"));
-        // Liabilities
-        set("bs.eqLiab.liab",
-            get("bs.eqLiab.liab.securities") + get("bs.eqLiab.liab.bank") +
-            get("bs.eqLiab.liab.advPaym") + get("bs.eqLiab.liab.trade") +
-            get("bs.eqLiab.liab.notes") + get("bs.eqLiab.liab.assocComp") +
-            get("bs.eqLiab.liab.particip") + get("bs.eqLiab.liab.other"));
-        // Total equity + liabilities
-        set("bs.eqLiab",
-            get("bs.eqLiab.equity") + get("bs.eqLiab.accruals") + get("bs.eqLiab.liab") +
-            get("bs.eqLiab.defIncome") + get("bs.eqLiab.defTax"));
-    };
-
-    // Add GuV intermediate summary elements required by the calculation linkbase
-    auto addGuVIntermediates = [&](std::map<std::string, double>& f) {
-        const std::string P = "de-gaap-ci:";
-        auto get = [&](const std::string& suffix) { return getFact(f, P + suffix); };
-        auto set = [&](const std::string& suffix, double v) { f[P + suffix] = v; };
-
-        // materialServices.material = rawMatConsSup + purchased
-        set("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material",
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.rawMatConsSup") +
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material.purchased"));
-        // materialServices = material + services
-        set("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices",
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.material") +
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices.services"));
-        // totalOutput = netSales + inventoryChange + ownWork
-        set("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput",
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.netSales") +
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.inventoryChange") +
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput.ownWork"));
-        // grossTradingProfit = totalOutput - materialServices
-        set("is.netIncome.regular.operatingTC.grossTradingProfit",
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.totalOutput") -
-            get("is.netIncome.regular.operatingTC.grossTradingProfit.materialServices"));
-        // staff (recompute from children)
-        set("is.netIncome.regular.operatingTC.staff",
-            get("is.netIncome.regular.operatingTC.staff.salaries") +
-            get("is.netIncome.regular.operatingTC.staff.social"));
-        // deprAmort.fixAss.tan = sum of children (buildings + lowValueAs + lowValueAsCollItem)
-        set("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan",
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.buildings") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.lowValueAs") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.lowValueAsCollItem") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.other") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan.otherMisc"));
-        // deprAmort.fixAss = sum of children (goodwill + otherIntan + specific + tan)
-        set("is.netIncome.regular.operatingTC.deprAmort.fixAss",
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.goodwill") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.otherIntan") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.specific") +
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss.tan"));
-        // deprAmort (recompute from children)
-        set("is.netIncome.regular.operatingTC.deprAmort",
-            get("is.netIncome.regular.operatingTC.deprAmort.fixAss") +
-            get("is.netIncome.regular.operatingTC.deprAmort.currAss"));
-        // otherCost = sum of all sub-positions (miscellaneous is the catch-all)
-        set("is.netIncome.regular.operatingTC.otherCost",
-            get("is.netIncome.regular.operatingTC.otherCost.miscellaneous") +
-            get("is.netIncome.regular.operatingTC.otherCost.vehicles") +
-            get("is.netIncome.regular.operatingTC.otherCost.insurance") +
-            get("is.netIncome.regular.operatingTC.otherCost.communication") +
-            get("is.netIncome.regular.operatingTC.otherCost.energyCost") +
-            get("is.netIncome.regular.operatingTC.otherCost.fees") +
-            get("is.netIncome.regular.operatingTC.otherCost.freight") +
-            get("is.netIncome.regular.operatingTC.otherCost.marketing") +
-            get("is.netIncome.regular.operatingTC.otherCost.training") +
-            get("is.netIncome.regular.operatingTC.otherCost.provisions") +
-            get("is.netIncome.regular.operatingTC.otherCost.legalConsulting") +
-            get("is.netIncome.regular.operatingTC.otherCost.concessLicenses") +
-            get("is.netIncome.regular.operatingTC.otherCost.otherTaxes") +
-            get("is.netIncome.regular.operatingTC.otherCost.businessTravelOwner") +
-            get("is.netIncome.regular.operatingTC.otherCost.merger") +
-            get("is.netIncome.regular.operatingTC.otherCost.disposalCorp") +
-            get("is.netIncome.regular.operatingTC.otherCost.liabilityRemunerationPartners") +
-            get("is.netIncome.regular.operatingTC.otherCost.otherRemunerationPartners") +
-            get("is.netIncome.regular.operatingTC.otherCost.regAllowance") +
-            get("is.netIncome.regular.operatingTC.otherCost.deductValueEStG7g_2") +
-            get("is.netIncome.regular.operatingTC.otherCost.disposFixAss") +
-            get("is.netIncome.regular.operatingTC.otherCost.addPreTaxRes") +
-            get("is.netIncome.regular.operatingTC.otherCost.limitedDeductible") +
-            get("is.netIncome.regular.operatingTC.otherCost.leaseFix") +
-            get("is.netIncome.regular.operatingTC.otherCost.leaseMovable") +
-            get("is.netIncome.regular.operatingTC.otherCost.leasingAll") +
-            get("is.netIncome.regular.operatingTC.otherCost.transferValuatonPresentYear"));
-        // operatingTC = grossTradingProfit + otherOpRevenue - staff - deprAmort - otherCost
-        set("is.netIncome.regular.operatingTC",
-            get("is.netIncome.regular.operatingTC.grossTradingProfit") +
-            get("is.netIncome.regular.operatingTC.otherOpRevenue") -
-            get("is.netIncome.regular.operatingTC.staff") -
-            get("is.netIncome.regular.operatingTC.deprAmort") -
-            get("is.netIncome.regular.operatingTC.otherCost"));
-        set("is.netIncome.regular.fin.netParticipation.earnings",
-            get("is.netIncome.regular.fin.netParticipation.earnings.corporations") +
-            get("is.netIncome.regular.fin.netParticipation.earnings.partnerships") +
-            get("is.netIncome.regular.fin.netParticipation.earnings.silentPart"));
-        set("is.netIncome.regular.fin.netParticipation.amortFinanc",
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships") +
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc.financialsExcept") +
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc.longTermRecAllowance") +
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc.longTermRecLumSumAllow") +
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc.secCurrAss"));
-        // netParticipation = earnings from participations + earnings from
-        // securities - amortisation of financial assets.
-        set("is.netIncome.regular.fin.netParticipation",
-            get("is.netIncome.regular.fin.netParticipation.earnings") +
-            get("is.netIncome.regular.fin.netParticipation.earningSecurities") -
-            get("is.netIncome.regular.fin.netParticipation.amortFinanc"));
-        // netInterest = income - expenses
-        set("is.netIncome.regular.fin.netInterest",
-            get("is.netIncome.regular.fin.netInterest.income") -
-            get("is.netIncome.regular.fin.netInterest.expenses"));
-        // fin = netParticipation + netInterest
-        set("is.netIncome.regular.fin",
-            get("is.netIncome.regular.fin.netParticipation") +
-            get("is.netIncome.regular.fin.netInterest"));
-        // eat = operatingTC + fin - tax (note: is.netIncome.regular does NOT exist as an element)
-        set("is.netIncome.eat",
-            get("is.netIncome.regular.operatingTC") +
-            get("is.netIncome.regular.fin") -
-            get("is.netIncome.tax"));
-        // netIncome = eat - otherTaxes
-        set("is.netIncome",
-            get("is.netIncome.eat") - get("is.netIncome.otherTaxes"));
-    };
-
-    // ── Current year Bilanz ──
-    std::map<std::string, double> bilanzFacts;
-    mapPositions(bilanz.positionen, bilanzFacts);
-    applyAuffang(bilanz.positionen, bilanzFacts);
-    // Add subscribed.corp (Stammkapital) for calculation linkbase
-    bilanzFacts["de-gaap-ci:bs.eqLiab.equity.subscribed.corp"] = bilanz.gezeichnetesKapital;
-
-    // incomeStatementendswithBalProfit=true: BS shows profitLoss (Bilanzgewinn) instead of
-    // separate retainedEarnings (Gewinnvortrag) + netIncome (JÜ).
-    // Excel maps: gewinnvortrag → profitLoss, jahresueberschuss → netIncome
-    // Combine into profitLoss = Gewinnvortrag + JÜ and erase netIncome (not allowed for KSt).
-    double originalGewinnvortrag = getFact(bilanzFacts, "de-gaap-ci:bs.eqLiab.equity.profitLoss");
-    {
-        double netInc = getFact(bilanzFacts, "de-gaap-ci:bs.eqLiab.equity.netIncome");
-        bilanzFacts["de-gaap-ci:bs.eqLiab.equity.profitLoss"] = originalGewinnvortrag + netInc;
-        bilanzFacts.erase("de-gaap-ci:bs.eqLiab.equity.netIncome");
-        bilanzFacts.erase("de-gaap-ci:bs.eqLiab.equity.retainedEarnings");
-        spdlog::debug("Bilanzgewinn: {} (Gewinnvortrag {} + JÜ {})",
-                      originalGewinnvortrag + netInc, originalGewinnvortrag, netInc);
-    }
-
-    // § 268 Abs. 3 HGB: mirror the asset-side deficit in the equity calculation.
-    // This makes reported equity zero while retaining the subscribed capital and loss.
-    bilanzFacts["de-gaap-ci:bs.eqLiab.equity.deficitNotCoveredByCapital"] =
-        getFact(bilanzFacts, "de-gaap-ci:bs.ass.deficitNotCoveredByCapital");
-
-    recomputeBilanzSummaries(bilanzFacts);
-
-    // HAOE (Einheitsbilanz): remove steuerlich-unzulässige positions.
-    // These are HGB-only positions that must not appear in a Steuerbilanz/Einheitsbilanz.
-    // Even 0.00 is considered "werthaltig" and triggers ERiC error 170165093.
-    static const std::set<std::string> steuerlichUnzulaessig = {
-        "de-gaap-ci:bs.ass.defTax",
-        "de-gaap-ci:bs.eqLiab.defTax",
-        "de-gaap-ci:bs.ass.SurplusFromOffsetting",
-        "de-gaap-ci:bs.ass.fixAss.intan.selfmade",
-        "de-gaap-ci:bs.ass.fixAss.intan.selfmade.finished",
-        "de-gaap-ci:bs.ass.fixAss.intan.selfmade.underConstr",
-        "de-gaap-ci:bs.ass.fixAss.intan.development",
-        "de-gaap-ci:bs.ass.accountingConvenience",
-    };
-    for (const auto& tag : steuerlichUnzulaessig) {
-        bilanzFacts.erase(tag);
-    }
-
+    // ── Amounts ──
     std::set<std::string> writtenTags;
+    auto emit = [&](const std::string& tag, double value, const char* contextRef) {
+        addMonetaryFact(root, NS + tag, value, contextRef, "EUR");
+        writtenTags.insert(NS + tag);
+    };
+
+    // Balance sheet of one year. The report ends with the Bilanzgewinn, so equity carries
+    // profitLoss = Gewinnvortrag + Jahresüberschuss instead of the two separate positions.
+    // § 268 Abs. 3 HGB: an asset-side deficit is mirrored in equity, which then is zero.
+    auto bilanzFactsFor = [&](const Betraege& positionen) {
+        Betraege facts = einzelposten(config_, positionen);
+        facts[NS + "bs.eqLiab.equity.profitLoss"] =
+            betrag(positionen, "gewinnvortrag") + betrag(positionen, "jahresueberschuss");
+        facts.erase(NS + "bs.eqLiab.equity.netIncome");
+        facts[NS + "bs.eqLiab.equity.deficitNotCoveredByCapital"] =
+            betrag(positionen, "fehlbetrag_nicht_durch_eigenkapital_gedeckt");
+        rechneSumme(config_, NS + "bs.ass", facts);
+        rechneSumme(config_, NS + "bs.eqLiab", facts);
+        return facts;
+    };
+    const Betraege bilanzFacts = bilanzFactsFor(bilanz.positionen);
+    pruefeSumme("Summe Aktiva", betrag(bilanzFacts, NS + "bs.ass"), bilanz.summeAktiva);
+    pruefeSumme("Summe Passiva", betrag(bilanzFacts, NS + "bs.eqLiab"), bilanz.summePassiva);
     for (const auto& [tag, value] : bilanzFacts) {
-        addMonetaryFact(root, tag, value, "current_instant", "EUR");
-        writtenTags.insert(tag);
+        emit(tag.substr(NS.size()), value, "current_instant");
     }
+    // Only needed for BVV and Anlagenspiegel; the prior year itself is not transmitted
+    const Betraege priorPositionen = stamm.erstjahr ? Betraege{} : bilanz.vorjahrPositionen;
+    const Betraege priorBilanzFacts = bilanzFactsFor(priorPositionen);
 
-    // ── Current year GuV ──
-    std::map<std::string, double> guvFacts;
-    for (const auto& [posId, value] : guv.positionen) {
-        auto it = config_.mapping.find(posId);
-        if (it == config_.mapping.end()) {
-            if (posId.find("_comment") == std::string::npos) {
-                spdlog::warn("Keine XBRL-Zuordnung für GuV-Position: {}", posId);
-            }
-            continue;
-        }
-        guvFacts[it->second] = value;
+    // Movements of the fixed assets (columns E to G)
+    auto bewegungFor = [&](const Betraege& positionen) {
+        Betraege facts = einzelposten(config_, positionen);
+        rechneSumme(config_, NS + "bs.ass.fixAss", facts);
+        return facts;
+    };
+    const Betraege zugaenge = bewegungFor(bilanz.zugaenge);
+    const Betraege abgaenge = bewegungFor(bilanz.abgaenge);
+    const Betraege abschreibungen = bewegungFor(bilanz.abschreibungen);
+
+    // ── GuV ──
+    // The sheet has one row for depreciation on intangible and tangible assets; the
+    // taxonomy wants them apart, and the Anlagenspiegel columns know the split.
+    Betraege guvPositionen = guv.positionen;
+    {
+        const double immateriell = betrag(abschreibungen, NS + "bs.ass.fixAss.intan");
+        const double firmenwert = betrag(abschreibungen, NS + "bs.ass.fixAss.intan.goodwill");
+        guvPositionen["guv_abschreibungen_firmenwert"] = firmenwert;
+        guvPositionen["guv_abschreibungen_immateriell"] = immateriell - firmenwert;
+        guvPositionen["guv_abschreibungen_immateriell_sach"] -= immateriell;
     }
-    addGuVIntermediates(guvFacts);
+    Betraege guvFacts = einzelposten(config_, guvPositionen);
+    rechneSumme(config_, NS + "is.netIncome", guvFacts);
+    // Informational sums outside the calculation tree
+    rechneSumme(config_, NS + "is.netIncome.regular.fin.netParticipation", guvFacts);
+    rechneSumme(config_, NS + "is.netIncome.regular.fin.netInterest", guvFacts);
+    pruefeSumme("Jahresüberschuss", betrag(guvFacts, NS + "is.netIncome"), guv.jahresueberschuss);
     for (const auto& [tag, value] : guvFacts) {
-        addMonetaryFact(root, tag, value, "current", "EUR");
-        writtenTags.insert(tag);
+        emit(tag.substr(NS.size()), value, "current");
     }
 
-    // HAOE (Einheitsbilanz): No prior year data.
-    // ERiC rejects prior contexts for HAOE: "keine Handelsbilanz vor" (170205105)
-    // Prior year bilanz/GuV facts still computed for BVV but not output.
-    std::map<std::string, double> priorBilanzFacts;
-    mapPositions(bilanz.vorjahrPositionen, priorBilanzFacts);
-    applyAuffang(bilanz.vorjahrPositionen, priorBilanzFacts);
-    double vorjahrGezeichnet = getFact(priorBilanzFacts, "de-gaap-ci:bs.eqLiab.equity.subscribed");
-    priorBilanzFacts["de-gaap-ci:bs.eqLiab.equity.subscribed.corp"] = vorjahrGezeichnet;
+    // ── BVV (Betriebsvermögensvergleich), duration context ──
+    // profitLoss = assetsCurrentYear - assetsPreviousYear + withdrawalDistrib - contribution
     {
-        double priorGewinnvortrag = getFact(priorBilanzFacts, "de-gaap-ci:bs.eqLiab.equity.profitLoss");
-        double priorNetInc = getFact(priorBilanzFacts, "de-gaap-ci:bs.eqLiab.equity.netIncome");
-        priorBilanzFacts["de-gaap-ci:bs.eqLiab.equity.profitLoss"] = priorGewinnvortrag + priorNetInc;
-        priorBilanzFacts.erase("de-gaap-ci:bs.eqLiab.equity.netIncome");
-        priorBilanzFacts.erase("de-gaap-ci:bs.eqLiab.equity.retainedEarnings");
-    }
-    recomputeBilanzSummaries(priorBilanzFacts);
-
-    // ── BVV (Betriebsvermögensvergleich) ──
-    // BVV.profitLoss must equal is.netIncome
-    // BVV.profitLoss.assetsCurrentYear must equal bs.eqLiab.equity - bs.ass.deficitNotCoveredByCapital
-    {
-        double bvvProfitLoss = guv.jahresueberschuss;
-        double equityCurrent = getFact(bilanzFacts, "de-gaap-ci:bs.eqLiab.equity");
-        double deficitCurrent = getFact(bilanzFacts, "de-gaap-ci:bs.ass.deficitNotCoveredByCapital");
-        double assetsCurrentYear = equityCurrent - deficitCurrent;
-        double equityPrior = getFact(priorBilanzFacts, "de-gaap-ci:bs.eqLiab.equity");
-        double deficitPrior = getFact(priorBilanzFacts, "de-gaap-ci:bs.ass.deficitNotCoveredByCapital");
-        double assetsPreviousYear = equityPrior - deficitPrior;
-
-        // BVV calculation linkbase weights:
-        // profitLoss = assetsCurrentYear(+1) + assetsPreviousYear(-1) + withdrawalDistrib(+1) + contribution(-1) + EStG6b(-1)
-        // For Erstjahr: equity change includes initial capital which is NOT profit → needs contribution correction
-        double equityChange = assetsCurrentYear - assetsPreviousYear;
-        double contribution = equityChange - bvvProfitLoss;  // e.g. 9451.36 - (-3048.64) = 12500
-        double withdrawalDistrib = 0.0;
-
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss", bvvProfitLoss, "current", "EUR");
-        // BVV positions are periodType="duration" in the taxonomy
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss.assetsCurrentYear", assetsCurrentYear, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss.assetsPreviousYear", assetsPreviousYear, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss.assetsPreviousYear.assets", assetsPreviousYear, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss.contribution", contribution, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:BVV.profitLoss.withdrawalDistrib", withdrawalDistrib, "current", "EUR");
-        // EStG6b is rechtsformfremd for KSt — must be nil
-        {
-            auto fact = root.append_child("de-gaap-ci:BVV.profitLoss.EStG6b");
-            fact.append_attribute("contextRef") = "current";
-            fact.append_attribute("unitRef") = "EUR";
-            fact.append_attribute("xsi:nil") = "true";
-        }
-
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.assetsCurrentYear");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.assetsPreviousYear");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.assetsPreviousYear.assets");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.contribution");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.withdrawalDistrib");
-        writtenTags.insert("de-gaap-ci:BVV.profitLoss.EStG6b");
-
-        spdlog::debug("BVV: profitLoss={}, assetsCurrentYear={}, assetsPreviousYear={}, contribution={}",
-                      bvvProfitLoss, assetsCurrentYear, assetsPreviousYear, contribution);
+        auto betriebsvermoegen = [](const Betraege& facts) {
+            return betrag(facts, NS + "bs.eqLiab.equity") - betrag(facts, NS + "bs.ass.deficitNotCoveredByCapital");
+        };
+        const double current = betriebsvermoegen(bilanzFacts);
+        const double previous = betriebsvermoegen(priorBilanzFacts);
+        emit("BVV.profitLoss", guv.jahresueberschuss, "current");
+        emit("BVV.profitLoss.assetsCurrentYear", current, "current");
+        emit("BVV.profitLoss.assetsPreviousYear", previous, "current");
+        emit("BVV.profitLoss.assetsPreviousYear.assets", previous, "current");
+        emit("BVV.profitLoss.contribution",
+             current - previous - guv.jahresueberschuss + stamm.gezahlteAusschuettungen, "current");
+        emit("BVV.profitLoss.withdrawalDistrib", stamm.gezahlteAusschuettungen, "current");
+        // BVV.profitLoss.EStG6b does not exist for corporations: nil, written with the Mussfelder
     }
 
-    // ── Ergebnisverwendung (incomeUse) — since we declare EV ──
+    // ── Ergebnisverwendung (incomeUse), duration context ──
     {
-        double netIncome = guv.jahresueberschuss;
-        // Gewinnvortrag/Verlustvortrag from previous year (saved before profitLoss combination)
-        double gewinnvortrag = originalGewinnvortrag;
-        double gainLoss = netIncome + gewinnvortrag;
+        const double netIncome = guv.jahresueberschuss;
+        const double gewinnvortrag = betrag(bilanz.positionen, "gewinnvortrag");
+        const double gainLoss = netIncome + gewinnvortrag;
+        const double dividends = stamm.ergebnisverwendung == "thesaurierung" ? 0.0 : stamm.ausschuettungsbetrag;
+        const double vortragNeu = gainLoss - dividends;
 
-        // Determine dividend/retained split based on ergebnisverwendung
-        double dividends = 0.0;
-        double retainedEarnings = gainLoss;
-        if (stamm.ergebnisverwendung != "thesaurierung") {
-            dividends = stamm.ausschuettungsbetrag;
-            retainedEarnings = gainLoss - dividends;
-        }
-
-        // incomeUse facts — duration context (periodType="duration" in XSD)
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.gainLoss.netIncome", netIncome, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.gainLoss.retainedEarningsPrevYear", gewinnvortrag, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.gainLoss.accumLossPrevYear", 0.0, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.gainLoss.dividensPlanned", dividends, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.gainLoss", gainLoss, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.retainedEarnings", retainedEarnings, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.accumLoss", 0.0, "current", "EUR");
-        addMonetaryFact(root, "de-gaap-ci:incomeUse.dividends", dividends, "current", "EUR");
-
-        // Mark written tags
-        writtenTags.insert("de-gaap-ci:incomeUse.gainLoss.netIncome");
-        writtenTags.insert("de-gaap-ci:incomeUse.gainLoss.retainedEarningsPrevYear");
-        writtenTags.insert("de-gaap-ci:incomeUse.gainLoss.accumLossPrevYear");
-        writtenTags.insert("de-gaap-ci:incomeUse.gainLoss.dividensPlanned");
-        writtenTags.insert("de-gaap-ci:incomeUse.gainLoss");
-        writtenTags.insert("de-gaap-ci:incomeUse.retainedEarnings");
-        writtenTags.insert("de-gaap-ci:incomeUse.accumLoss");
-        writtenTags.insert("de-gaap-ci:incomeUse.dividends");
+        emit("incomeUse.gainLoss.netIncome", netIncome, "current");
+        emit("incomeUse.gainLoss.retainedEarningsPrevYear", std::max(gewinnvortrag, 0.0), "current");
+        emit("incomeUse.gainLoss.accumLossPrevYear", std::max(-gewinnvortrag, 0.0), "current");
+        // Only advance distributions reduce the Bilanzgewinn. The resolved amount is still part of
+        // the equity at the balance sheet date and only reduces the carry-forward below.
+        emit("incomeUse.gainLoss.dividensPlanned", 0.0, "current");
+        emit("incomeUse.gainLoss", gainLoss, "current");
+        emit("incomeUse.retainedEarnings", std::max(vortragNeu, 0.0), "current");
+        emit("incomeUse.accumLoss", std::max(-vortragNeu, 0.0), "current");
+        emit("incomeUse.dividends", dividends, "current");
     }
 
     // STU: Reclassify the HGB partnership positions to the tax-only balance-sheet
@@ -1022,13 +676,13 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
         };
 
         const double partnershipProfit =
-            getFact(guvFacts, "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.partnerships");
+            betrag(guvFacts, "de-gaap-ci:is.netIncome.regular.fin.netParticipation.earnings.partnerships");
         const double partnershipLoss =
-            getFact(guvFacts, "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships");
+            betrag(guvFacts, "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc.partnerships");
         const double partnershipNet = partnershipProfit - partnershipLoss;
 
         const double partnershipBookValue =
-            getFact(bilanzFacts, "de-gaap-ci:bs.ass.fixAss.fin.particip.other");
+            betrag(bilanzFacts, "de-gaap-ci:bs.ass.fixAss.fin.particip.other");
         addAssetTransfer("de-gaap-ci:bs.ass.fixAss.fin.particip.other", -partnershipBookValue);
         addAssetTransfer("de-gaap-ci:bs.ass.fixAss.fin.particip.partnerships.commPart.other", partnershipBookValue);
         addAssetTransfer("de-gaap-ci:bs.ass.fixAss.fin.particip.partnerships.commPart", partnershipBookValue);
@@ -1044,144 +698,56 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
         addGuVTransfer("de-gaap-ci:is.netIncome.collItemChangeProfitHbst", partnershipNet);
     }
 
-    if (kEmitAnlagenspiegel) // ── BAL: Anlagenspiegel (full/brutto) ──
-    // Dimensional table using dim_changes.nt.ass.gross with sub-category rows.
-    // Note: condensed form (cube_.nt.ass.gross_short) is forbidden by ERiC rule 170405047.
-    // ERiC requires reporting at sub-category level (intan, tan, fin), not just total.
+    // ── BAL: Anlagenspiegel ──
+    // The template carries book values only (Nettomethode): gross cost starts at the opening
+    // book value and accumulated depreciation at zero, so the closing value stays correct.
+    // ERiC wants the three asset classes as rows of their own, and below them every
+    // position that has a value (sums need a detail position).
     {
-        // Helper to write all Anlagenspiegel columns for a given sub-category
-        // ponytail: the template carries book values only (Nettomethode), so
-        // gross cost = opening book value + additions and accDepr.beginning = 0.
-        // A decrease is depreciation as far as the GuV reports depreciation for
-        // that asset class (deprAmort for intan/tan, amortFinanc for fin) and a
-        // disposal only beyond that — never the other way round.
-        const double deprBudgetFix =
-            getFact(guvFacts, "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort") -
-            getFact(guvFacts, "de-gaap-ci:is.netIncome.regular.operatingTC.deprAmort.currAss");
-        const double deprBudgetFin =
-            getFact(guvFacts, "de-gaap-ci:is.netIncome.regular.fin.netParticipation.amortFinanc");
-        auto writeAnlageColumns = [&](const char* ctxId, double currentVal, double priorVal) {
-            double beginning = stamm.erstjahr ? 0.0 : priorVal;
-            double additions = currentVal - beginning;
-            if (additions < 0) additions = 0.0;
-            double decrease = (currentVal < beginning) ? (beginning - currentVal) : 0.0;
-            const std::string ctx(ctxId);
-            double budget = (ctx.find("_fin") != std::string::npos) ? deprBudgetFin
-                          : (ctx == "current_d_fixAss")              ? deprBudgetFix + deprBudgetFin
-                                                                     : deprBudgetFix;
-            double depreciation = std::min(decrease, std::max(budget, 0.0));
-            double releases = decrease - depreciation;
-            double grossEnd = beginning + additions - releases;
-
-            auto addDimFact = [&](const char* element, double value) {
-                auto fact = root.append_child(element);
-                fact.append_attribute("contextRef") = ctxId;
-                fact.append_attribute("unitRef") = "EUR";
-                fact.append_attribute("decimals") = "2";
-                fact.text().set(formatDecimal(value).c_str());
-            };
-
-            // Gross cost columns
-            addDimFact("de-gaap-ci:grossCost.beginning", beginning);
-            addDimFact("de-gaap-ci:gross.addition", additions);
-            addDimFact("de-gaap-ci:gross.release", releases);
-            addDimFact("de-gaap-ci:gross.movements", 0.0);
-            addDimFact("de-gaap-ci:gross.diff", 0.0);
-            addDimFact("de-gaap-ci:gross", grossEnd);  // ending gross cost
-            addDimFact("de-gaap-ci:revaluation", 0.0);
-
-            // Accumulated depreciation columns
-            addDimFact("de-gaap-ci:accDepr.beginning", 0.0);
-            addDimFact("de-gaap-ci:accDepr.addition", 0.0);  // calc: accDepr = beginning + addition + DeprPeriod
-            addDimFact("de-gaap-ci:accDepr.release", 0.0);
-            addDimFact("de-gaap-ci:accDepr.movements", 0.0);
-            addDimFact("de-gaap-ci:accDepr.diff", 0.0);
-            addDimFact("de-gaap-ci:accDepr", depreciation);  // ending accumulated depreciation
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod", depreciation);
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod.regular", depreciation);
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod.extraordinary", 0.0);
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod.impairment", 0.0);
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod.EStG7g_2", 0.0);
-            addDimFact("de-gaap-ci:accDepr.DeprPeriod.EStG6b_3", 0.0);
-
-            // Totals
-            addDimFact("de-gaap-ci:all", currentVal);
-            addDimFact("de-gaap-ci:all_Prev_period", priorVal);
-        };
-
-        // Report total (parent) row first
-        double fixAssTotal = getFact(bilanzFacts, "de-gaap-ci:bs.ass.fixAss");
-        double fixAssTotalPrior = getFact(priorBilanzFacts, "de-gaap-ci:bs.ass.fixAss");
-        writeAnlageColumns("current_d_fixAss", fixAssTotal, fixAssTotalPrior);
-
-        // Report for each main sub-category
-        struct AnlageRow {
-            std::string ctxId;
-            std::string tag;
-        };
-        std::vector<AnlageRow> rows = {
-            {"current_d_fixAss_intan", "de-gaap-ci:bs.ass.fixAss.intan"},
-            {"current_d_fixAss_tan", "de-gaap-ci:bs.ass.fixAss.tan"},
-            {"current_d_fixAss_fin", "de-gaap-ci:bs.ass.fixAss.fin"},
-        };
-
-        for (const auto& row : rows) {
-            double cur = getFact(bilanzFacts, row.tag);
-            double pri = getFact(priorBilanzFacts, row.tag);
-            writeAnlageColumns(row.ctxId.c_str(), cur, pri);
-        }
-
-        // ERiC also requires sub-sub-categories for non-zero items.
-        // Check balance sheet facts for specific fixAss detail positions and add them.
-        // This satisfies "Summenmussfeldposition needs werthaltig Unterposition" rule.
-        std::vector<std::pair<std::string, std::string>> detailPositions = {
-            // Tangible sub-types
-            {"de-gaap-ci:bs.ass.fixAss.tan.landBuildings", "fixAss_tan_land"},
-            {"de-gaap-ci:bs.ass.fixAss.tan.machinery", "fixAss_tan_mach"},
-            {"de-gaap-ci:bs.ass.fixAss.tan.otherEquipm", "fixAss_tan_equip"},
-            {"de-gaap-ci:bs.ass.fixAss.tan.otherEquipm.office", "fixAss_tan_equip_office"},
-            {"de-gaap-ci:bs.ass.fixAss.tan.inConstrAdvPaym", "fixAss_tan_constr"},
-            {"de-gaap-ci:bs.ass.fixAss.tan.other", "fixAss_tan_other"},
-            // Financial sub-types
-            {"de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil", "fixAss_fin_shares"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToAffil", "fixAss_fin_loans"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.particip", "fixAss_fin_partic"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.particip.other", "fixAss_fin_partic_other"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToParticip", "fixAss_fin_loansp"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.securities", "fixAss_fin_sec"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.otherLoans", "fixAss_fin_othloans"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.otherFinAss", "fixAss_fin_other"},
-            // Sub-sub-types for sum positions (loansToAffil, sharesInAffil, etc. are themselves sum positions)
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.corporations", "fixAss_fin_loans_corp"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.partnerships", "fixAss_fin_loans_part"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.soleProprietor", "fixAss_fin_loans_sole"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToAffil.other", "fixAss_fin_loans_oth"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil.corporations", "fixAss_fin_shares_corp"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.sharesInAffil.partnerships", "fixAss_fin_shares_part"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.particip.corporations", "fixAss_fin_partic_corp"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.particip.partnerships", "fixAss_fin_partic_part"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToParticip.corporations", "fixAss_fin_loansp_corp"},
-            {"de-gaap-ci:bs.ass.fixAss.fin.loansToParticip.partnerships", "fixAss_fin_loansp_part"},
-            // Intangible sub-types
-            {"de-gaap-ci:bs.ass.fixAss.intan.selfmade", "fixAss_int_self"},
-            {"de-gaap-ci:bs.ass.fixAss.intan.concessionBrands", "fixAss_int_conc"},
-            {"de-gaap-ci:bs.ass.fixAss.intan.goodwill", "fixAss_int_gw"},
-            {"de-gaap-ci:bs.ass.fixAss.intan.advPaym", "fixAss_int_adv"},
-            {"de-gaap-ci:bs.ass.fixAss.intan.other", "fixAss_int_other"},
-        };
-
-        for (const auto& [tag, suffix] : detailPositions) {
-            double cur = getFact(bilanzFacts, tag);
-            double pri = getFact(priorBilanzFacts, tag);
-            if (std::abs(cur) >= EPSILON || std::abs(pri) >= EPSILON) {
-                std::string ctxId = "current_d_" + suffix;
-                createDimContext(ctxId.c_str(), tag.c_str());
-                writeAnlageColumns(ctxId.c_str(), cur, pri);
-                spdlog::debug("BAL detail: {} = {}", tag, cur);
+        std::set<std::string> rows = {NS + "bs.ass.fixAss", NS + "bs.ass.fixAss.intan",
+                                      NS + "bs.ass.fixAss.tan", NS + "bs.ass.fixAss.fin"};
+        for (const Betraege* spalte : {&bilanzFacts, &priorBilanzFacts, &zugaenge, &abgaenge, &abschreibungen}) {
+            for (const auto& [tag, value] : *spalte) {
+                if (tag.rfind(NS + "bs.ass.fixAss.", 0) == 0 && std::abs(value) >= EPSILON / 2) rows.insert(tag);
             }
         }
+        for (const auto& tag : rows) {
+            // "de-gaap-ci:bs.ass.fixAss.tan" -> "current_d_fixAss_tan"
+            std::string ctxId = "current_d_" + tag.substr((NS + "bs.ass.").size());
+            std::replace(ctxId.begin(), ctxId.end(), '.', '_');
+            createDimContext(ctxId, tag);
 
-        spdlog::debug("BAL: Anlagenspiegel total fixAss={}", fixAssTotal);
+            const double beginning = betrag(priorBilanzFacts, tag);
+            const double addition = betrag(zugaenge, tag);
+            const double release = betrag(abgaenge, tag);
+            const double depreciation = betrag(abschreibungen, tag);
+            const std::vector<std::pair<const char*, double>> spalten = {
+                {"grossCost.beginning", beginning},
+                {"gross.addition", addition},
+                {"gross.release", release},
+                {"gross.movements", 0.0},
+                {"gross.diff", 0.0},
+                {"gross", beginning + addition - release},
+                {"revaluation", 0.0},
+                {"accDepr.beginning", 0.0},
+                {"accDepr.addition", 0.0},  // calc: accDepr = beginning + addition + DeprPeriod
+                {"accDepr.release", 0.0},
+                {"accDepr.movements", 0.0},
+                {"accDepr.diff", 0.0},
+                {"accDepr", depreciation},
+                {"accDepr.DeprPeriod", depreciation},
+                {"accDepr.DeprPeriod.regular", depreciation},
+                {"accDepr.DeprPeriod.extraordinary", 0.0},
+                {"accDepr.DeprPeriod.impairment", 0.0},
+                {"accDepr.DeprPeriod.EStG7g_2", 0.0},
+                {"accDepr.DeprPeriod.EStG6b_3", 0.0},
+                {"all", betrag(bilanzFacts, tag)},
+                {"all_Prev_period", beginning},
+            };
+            for (const auto& [element, value] : spalten) {
+                addMonetaryFact(root, NS + element, value, ctxId, "EUR");
+            }
+        }
     }
 
     // ── Mussfelder: ensure mandatory fields are present ──
@@ -1263,20 +829,4 @@ std::string XBRLGenerator::generate(const Stammdaten& stamm,
 
     spdlog::info("XBRL generiert: {} Bytes, {} Positionen", result.size(), writtenTags.size());
     return result;
-}
-
-std::string XBRLGenerator::calculateVorjahrVon(const Stammdaten& stamm) const {
-    // Prior year start: one year before wirtschaftsjahrVon
-    if (stamm.wirtschaftsjahrVon.size() < 10) return "";
-
-    int year = std::stoi(stamm.wirtschaftsjahrVon.substr(0, 4));
-    return std::to_string(year - 1) + stamm.wirtschaftsjahrVon.substr(4);
-}
-
-std::string XBRLGenerator::calculateVorjahrBis(const Stammdaten& stamm) const {
-    // Prior year end: one year before wirtschaftsjahrBis
-    if (stamm.wirtschaftsjahrBis.size() < 10) return "";
-
-    int year = std::stoi(stamm.wirtschaftsjahrBis.substr(0, 4));
-    return std::to_string(year - 1) + stamm.wirtschaftsjahrBis.substr(4);
 }
